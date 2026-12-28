@@ -64,3 +64,5 @@ GitHub Actions（`.github/workflows/build.yml`，push 到 `main` 或手动 `work
 构建重试记录：2026-12-28 macos-15-intel 池同样未接单，重新触发构建。
 
 构建重试记录：2026-12-28 多池并行首轮四路均未接单，再次触发。
+
+构建重试记录：2026-12-28 21:35 北京时间晚间再次触发，测试 runner 排队情况。
