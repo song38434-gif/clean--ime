@@ -62,3 +62,5 @@ GitHub Actions（`.github/workflows/build.yml`，push 到 `main` 或手动 `work
 构建说明：macOS runner 容量紧张时任务可能排队较久，失败可重新触发。
 
 构建重试记录：2026-12-28 macos-15-intel 池同样未接单，重新触发构建。
+
+构建重试记录：2026-12-28 多池并行首轮四路均未接单，再次触发。
