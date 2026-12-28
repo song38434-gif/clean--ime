@@ -58,3 +58,5 @@ GitHub Actions（`.github/workflows/build.yml`，push 到 `main` 或手动 `work
 | 其他第三方（OpenCC、Boost、LevelDB、marisa-trie、yaml-cpp、KeyboardKit、ZIPFoundation、Yams、GCDWebServer 等） | 见上游 README「第三方库与内置方案」 | 各自许可证（Apache-2.0 / BSL-1.0 / BSD / MIT 等） |
 
 本仓库自身的脚本与 workflow 以 MIT 授权；上游代码与方案数据不在本仓库内，构建时从上游拉取，适用上表许可证。
+
+构建说明：macOS runner 容量紧张时任务可能排队较久，失败可重新触发。
