@@ -33,7 +33,13 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    # 多个 macOS runner 池并行抢单：任一池接单并构建成功即可产出 IPA，
+    # 应对 2026-12 GitHub macOS runner 普遍容量不足、排队被取消的问题。
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-14, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - name: Checkout clean-ime
@@ -168,7 +174,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QingFeng-unsigned-ipa
+          name: QingFeng-unsigned-ipa-${{ matrix.os }}
           path: |
             ${{ env.IPA_NAME }}
             ${{ env.IPA_NAME }}.sha256
@@ -180,7 +186,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v$(date -u +%Y%m%d)-${{ github.run_number }}"
+          TAG="v$(date -u +%Y%m%d)-${{ github.run_number }}-${{ matrix.os }}"
           TITLE="清风输入法 未签名 IPA ${TAG}"
           NOTES="基于 imfuxiao/Hamster ${UPSTREAM_COMMIT} 定制构建的未签名 IPA（内含 HamsterKeyboard.appex 键盘扩展）。下载后用全能签/爱思类工具自签：保留扩展、主包与扩展 App Group 一致，安装后开启「允许完全访问」。校验：见 ${IPA_NAME}.sha256。"
           echo "Release tag: $TAG"
