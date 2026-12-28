@@ -1,0 +1,193 @@
+# 清风输入法：CI 构建未签名 IPA 并发布到 GitHub Release（公开下载）。
+#
+# 本仓库只放补丁/脚本/workflow（文本工程）；构建时克隆上游 Hamster 固定 commit，
+# 运行 scripts/customize.py 定制后用 Xcode 无签名 archive，打包 Payload/*.app 为 IPA。
+# 签名由用户在本地用全能签/爱思类工具完成，本 workflow 不接触任何证书/私钥。
+name: Build Unsigned IPA
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+# 发布 Release 需要写权限
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # 上游：imfuxiao/Hamster（仓输入法），锁定 commit，勿改浮动分支
+  UPSTREAM_REPO: https://github.com/imfuxiao/Hamster.git
+  UPSTREAM_COMMIT: 6fdc80b2bec64dd2f15d29f60e44c78f2b27b571
+  # LibrimeKit Frameworks：锁定 release tag，勿用 latest。
+  # 注意：上游 ci.yml 原指向 imfuxiao/LibrimeKit，该仓库 2026-12-28 核查为 404
+  # （已删除/转私有）；amorphobia/LibrimeKit 是其上游原仓，最新 release 为 v0.1.0。
+  # Hamster 在锁定 commit 已自带 Frameworks/*.xcframework（与该 commit 匹配、更新），
+  # 因此下载的包仅在自带 Frameworks 缺失时才解压使用，避免旧版覆盖降级。
+  LIBRIMEKIT_REPO: amorphobia/LibrimeKit
+  LIBRIMEKIT_TAG: v0.1.0
+  IPA_NAME: QingFeng-unsigned.ipa
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout clean-ime
+        uses: actions/checkout@v4
+
+      - name: Clone upstream Hamster (pinned commit)
+        run: |
+          set -euo pipefail
+          git clone "$UPSTREAM_REPO" upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          actual="$(git -C upstream rev-parse HEAD)"
+          echo "upstream HEAD: $actual"
+          test "$actual" = "$UPSTREAM_COMMIT"
+
+      - name: Customize (清风输入法)
+        run: |
+          set -euo pipefail
+          python3 scripts/customize.py upstream
+          # 幂等校验：再跑一次不应产生新改动
+          python3 scripts/customize.py upstream
+          echo "--- upstream diff stat ---"
+          git -C upstream diff --stat
+          # 关键定制结果校验
+          ! grep -RqiE 'icloud|aps-environment|ubiquity' \
+            upstream/Hamster/Hamster.entitlements \
+            upstream/Hamster/HamsterDebug.entitlements \
+            upstream/HamsterKeyboard/HamsterKeyboard.entitlements
+          grep -q 'group.dev.fuxiao.app.Hamster' upstream/Hamster/Hamster.entitlements
+          grep -q 'group.dev.fuxiao.app.Hamster' upstream/HamsterKeyboard/HamsterKeyboard.entitlements
+          ! grep -q 'NSUbiquitousContainers\|UIRequiresPersistentWiFi' upstream/Hamster/Info.plist
+          grep -Rq '清风输入法' upstream/Resources/zh-Hans.lproj/InfoPlist.strings
+          grep -Rq '清风输入法' upstream/HamsterKeyboard/zh-Hans.lproj/InfoPlist.strings
+          grep -qE '^\s+enableAppleCloud: false' upstream/Resources/SharedSupport/hamster.yaml
+          grep -qE '^\s+useKeyboardType: chinese' upstream/Resources/SharedSupport/hamster.yaml
+
+      - name: Download LibrimeKit Frameworks (pinned tag)
+        run: |
+          set -euo pipefail
+          url="https://github.com/${LIBRIMEKIT_REPO}/releases/download/${LIBRIMEKIT_TAG}/Frameworks.tgz"
+          echo "Downloading $url"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/Frameworks.tgz" "$url"
+          tar -tzf "$RUNNER_TEMP/Frameworks.tgz" | head -n 20
+          if [ -d upstream/Frameworks/librime.xcframework ]; then
+            echo "上游锁定 commit 已自带 Frameworks（与源码匹配），保留自带版本，不用旧 release 覆盖。"
+          else
+            echo "自带 Frameworks 缺失，解压 LibrimeKit ${LIBRIMEKIT_TAG}。"
+            if tar -tzf "$RUNNER_TEMP/Frameworks.tgz" | grep -q '^Frameworks/'; then
+              tar -xzf "$RUNNER_TEMP/Frameworks.tgz" -C upstream
+            else
+              mkdir -p upstream/Frameworks
+              tar -xzf "$RUNNER_TEMP/Frameworks.tgz" -C upstream/Frameworks
+            fi
+            test -d upstream/Frameworks/librime.xcframework
+          fi
+          ls upstream/Frameworks
+
+      - name: Build input schemas (make schema)
+        working-directory: upstream
+        run: make schema
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          # 优先 Xcode 16.x（macos-15 镜像），找不到则用镜像默认
+          xcode16="$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$xcode16" ]; then
+            sudo xcode-select -s "$xcode16"
+          fi
+          xcodebuild -version
+
+      - name: Archive (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project upstream/Hamster.xcodeproj \
+            -scheme Hamster \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/Hamster.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Verify and package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find "$RUNNER_TEMP/Hamster.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$APP_PATH"
+          echo "APP_PATH=$APP_PATH"
+          ls "$APP_PATH"
+          # 键盘扩展必须在包内，否则自签后没有输入法
+          test -d "$APP_PATH/PlugIns/HamsterKeyboard.appex"
+          ls "$APP_PATH/PlugIns"
+
+          # bundle id 前缀校验：扩展必须是主包 id + 后缀
+          APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")"
+          EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/PlugIns/HamsterKeyboard.appex/Info.plist")"
+          echo "app bundle id: $APP_ID"
+          echo "ext bundle id: $EXT_ID"
+          case "$EXT_ID" in
+            "$APP_ID".*) echo "bundle id 前缀关系 OK" ;;
+            *) echo "::error::扩展 bundle id 不是主包 id 的子级：$EXT_ID vs $APP_ID"; exit 1 ;;
+          esac
+
+          # App Group 一致性校验（未签名包不内嵌 entitlements，校验定制后的源文件）
+          python3 - <<'PY'
+          import plistlib, sys
+          key = "com.apple.security.application-groups"
+          def groups(p):
+              with open(p, "rb") as f:
+                  return plistlib.load(f).get(key, [])
+          app = groups("upstream/Hamster/Hamster.entitlements")
+          ext = groups("upstream/HamsterKeyboard/HamsterKeyboard.entitlements")
+          print(f"app groups: {app}\next groups: {ext}")
+          if not app or app != ext:
+              sys.exit("::error::主 App 与键盘扩展 App Group 不一致")
+          print("App Group 一致 OK")
+          PY
+
+          # 打包 Payload 结构的未签名 IPA
+          rm -rf Payload "$IPA_NAME"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$IPA_NAME" Payload
+          rm -rf Payload
+          # IPA 内再次确认 appex 存在
+          unzip -l "$IPA_NAME" | grep -q 'PlugIns/HamsterKeyboard.appex/'
+          shasum -a 256 "$IPA_NAME" | tee "$IPA_NAME.sha256"
+          ls -lh "$IPA_NAME"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QingFeng-unsigned-ipa
+          path: |
+            ${{ env.IPA_NAME }}
+            ${{ env.IPA_NAME }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v$(date -u +%Y%m%d)-${{ github.run_number }}"
+          TITLE="清风输入法 未签名 IPA ${TAG}"
+          NOTES="基于 imfuxiao/Hamster ${UPSTREAM_COMMIT} 定制构建的未签名 IPA（内含 HamsterKeyboard.appex 键盘扩展）。下载后用全能签/爱思类工具自签：保留扩展、主包与扩展 App Group 一致，安装后开启「允许完全访问」。校验：见 ${IPA_NAME}.sha256。"
+          echo "Release tag: $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_NAME" "$IPA_NAME.sha256" --clobber
+          else
+            gh release create "$TAG" "$IPA_NAME" "$IPA_NAME.sha256" \
+              --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release view "$TAG" --json url --jq .url
