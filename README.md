@@ -60,3 +60,5 @@ GitHub Actions（`.github/workflows/build.yml`，push 到 `main` 或手动 `work
 本仓库自身的脚本与 workflow 以 MIT 授权；上游代码与方案数据不在本仓库内，构建时从上游拉取，适用上表许可证。
 
 构建说明：macOS runner 容量紧张时任务可能排队较久，失败可重新触发。
+
+构建重试记录：2026-12-28 macos-15-intel 池同样未接单，重新触发构建。
