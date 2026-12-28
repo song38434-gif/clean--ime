@@ -1,0 +1,9 @@
+# 构建产物与上游克隆不进本仓库（文本工程）
+upstream/
+Payload/
+*.ipa
+*.ipa.sha256
+*.xcarchive
+Frameworks.tgz
+.DS_Store
+__pycache__/
