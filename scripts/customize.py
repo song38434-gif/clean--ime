@@ -273,7 +273,13 @@ def patch_no_app_group_fallback(root: Path) -> None:
         .appendingPathComponent("build/wanxiang.table.bin")
       let tableSize = (try? fm.attributesOfItem(atPath: tableBin.path)[.size]
         as? NSNumber)?.int64Value ?? 0
-      if !fm.fileExists(atPath: dictMarker.path) || tableSize < 50_000_000 {
+      // 每次启动自检自愈：标记缺失/table 截断/方案文件缺失任一命中即重解压
+      let schemaReady = fm.fileExists(atPath: appGroupUserDataDirectoryURL
+        .appendingPathComponent("build/wanxiang.schema.yaml").path)
+        && fm.fileExists(atPath: appGroupUserDataDirectoryURL
+          .appendingPathComponent("build/t9.schema.yaml").path)
+      if !fm.fileExists(atPath: dictMarker.path) || tableSize < 50_000_000
+          || !schemaReady {
         try fm.createDirectory(at: appGroupUserDataDirectoryURL,
                                withIntermediateDirectories: true, attributes: nil)
         let tmpDir = fm.temporaryDirectory
@@ -295,16 +301,33 @@ def patch_no_app_group_fallback(root: Path) -> None:
           throw NSError(domain: "CleanIMEBootstrap", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "prebuilt schema package incomplete"])
         }
-        // 替换方案包全部文件（全新安装需要 lua/opencc/各方案齐全），
-        // 但保留用户数据：default.yaml（方案选择）、custom_phrase.txt（短语）、
-        // 用户词频库（不在包内，不受影响）
-        for name in try fm.contentsOfDirectory(atPath: tmpDir.path) {
-          let dst = appGroupUserDataDirectoryURL.appendingPathComponent(name)
-          if ["default.yaml", "custom_phrase.txt"].contains(name),
-             fm.fileExists(atPath: dst.path) { continue }
-          try? fm.removeItem(at: dst)
-          try fm.moveItem(at: tmpDir.appendingPathComponent(name), to: dst)
+        // 原子切换+失败回滚：旧 build 先改名备份，新包全部就位才删备份；
+        // 中途失败恢复旧词库，绝不把可用词库弄坏
+        let buildDst = appGroupUserDataDirectoryURL
+          .appendingPathComponent("build")
+        let buildBak = appGroupUserDataDirectoryURL
+          .appendingPathComponent("build.bak")
+        try? fm.removeItem(at: buildBak)
+        let hadOldBuild = fm.fileExists(atPath: buildDst.path)
+        if hadOldBuild { try fm.moveItem(at: buildDst, to: buildBak) }
+        do {
+          // 替换方案包全部文件（全新安装需要 lua/opencc/各方案齐全），
+          // 但保留用户数据：default.yaml（方案选择）、custom_phrase.txt（短语）、
+          // 用户词频库（不在包内，不受影响）
+          for name in try fm.contentsOfDirectory(atPath: tmpDir.path) {
+            let dst = appGroupUserDataDirectoryURL.appendingPathComponent(name)
+            if ["default.yaml", "custom_phrase.txt"].contains(name),
+               fm.fileExists(atPath: dst.path) { continue }
+            try? fm.removeItem(at: dst)
+            try fm.moveItem(at: tmpDir.appendingPathComponent(name), to: dst)
+          }
+        } catch {
+          // 回滚旧词库后抛出，下次启动重试
+          try? fm.removeItem(at: buildDst)
+          if hadOldBuild { try? fm.moveItem(at: buildBak, to: buildDst) }
+          throw error
         }
+        try? fm.removeItem(at: buildBak)
         try? fm.removeItem(at: tmpDir)
         // 标记最后写入
         fm.createFile(atPath: dictMarker.path, contents: Data())
