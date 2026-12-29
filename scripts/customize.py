@@ -531,15 +531,22 @@ def patch_prebuild_schemas(root: Path) -> None:
         return
     addition = '''
 ''' + marker + '''（无 App Group 时键盘扩展解压即用，避免无候选词）
-if ! command -v rime_deployer >/dev/null 2>&1; then
-  brew install librime
+# 用 librime 官方 macOS 包的 rime_deployer（与 .deps 的 1.18.0 一致；
+# brew 在部分镜像无瓶子会源码编译，非常慢）
+rime_dist_dir=".deps/rime-dist"
+if [ ! -x "${rime_dist_dir}/dist/bin/rime_deployer" ]; then
+  mkdir -p "${rime_dist_dir}"
+  curl -fL --retry 3 -o .deps/rime-mac.tar.bz2 \\
+    "https://github.com/rime/librime/releases/download/1.18.0/rime-1.18.0-macOS-universal.tar.bz2"
+  tar --bzip2 -xf .deps/rime-mac.tar.bz2 -C "${rime_dist_dir}"
 fi
-rime_deployer --version || true
+rime_deployer="${rime_dist_dir}/dist/bin/rime_deployer"
+"${rime_deployer}" --version || true
 prebuild_dir="$(mktemp -d)"
 mkdir -p "${prebuild_dir}/shared" "${prebuild_dir}/user"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/SharedSupport.zip" -d "${prebuild_dir}/shared"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" -d "${prebuild_dir}/user"
-rime_deployer --build "${prebuild_dir}/user" "${prebuild_dir}/shared"
+"${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared"
 test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml"
 test -f "${prebuild_dir}/user/build/t9.schema.yaml"
 ls -lh "${prebuild_dir}/user/build"
