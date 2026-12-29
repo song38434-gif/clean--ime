@@ -264,13 +264,50 @@ def patch_no_app_group_fallback(root: Path) -> None:
                          pathEncoding: .utf8)
       }
       // 以编译产物 build/ 为准：旧版只解压原始方案无 build，键盘无候选词，
-      // 覆盖安装时沙盒保留，必须重新解压带预编译 build 的方案包
-      if !fm.fileExists(atPath: appGroupUserDataDirectoryURL
-        .appendingPathComponent("build/cleanime-dict-v18").path) {
+      // 覆盖安装时沙盒保留，必须重新解压带预编译 build 的方案包。
+      // 标记由本代码在校验完整后最后写入（不靠 zip 内标记）：解压中途被杀
+      // 不会留下假标记，下次启动自动重试；table.bin 截断也触发重解压。
+      let dictMarker = appGroupUserDataDirectoryURL
+        .appendingPathComponent("build/cleanime-dict-v18b")
+      let tableBin = appGroupUserDataDirectoryURL
+        .appendingPathComponent("build/wanxiang.table.bin")
+      let tableSize = (try? fm.attributesOfItem(atPath: tableBin.path)[.size]
+        as? NSNumber)?.int64Value ?? 0
+      if !fm.fileExists(atPath: dictMarker.path) || tableSize < 50_000_000 {
         try fm.createDirectory(at: appGroupUserDataDirectoryURL,
                                withIntermediateDirectories: true, attributes: nil)
-        try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
-                         pathEncoding: .utf8)
+        let tmpDir = fm.temporaryDirectory
+          .appendingPathComponent("cleanime-bootstrap", isDirectory: true)
+        try? fm.removeItem(at: tmpDir)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true,
+                               attributes: nil)
+        try fm.unzipItem(at: userSrc, to: tmpDir, pathEncoding: .utf8)
+        // 校验关键产物完整才替换，避免半成品覆盖可用词库
+        let tmpTable = tmpDir.appendingPathComponent("build/wanxiang.table.bin")
+        let tmpSize = (try? fm.attributesOfItem(atPath: tmpTable.path)[.size]
+          as? NSNumber)?.int64Value ?? 0
+        guard tmpSize >= 50_000_000,
+              fm.fileExists(atPath: tmpDir
+                .appendingPathComponent("build/wanxiang.schema.yaml").path),
+              fm.fileExists(atPath: tmpDir
+                .appendingPathComponent("build/t9.schema.yaml").path)
+        else {
+          throw NSError(domain: "CleanIMEBootstrap", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "prebuilt schema package incomplete"])
+        }
+        // 替换方案包全部文件（全新安装需要 lua/opencc/各方案齐全），
+        // 但保留用户数据：default.yaml（方案选择）、custom_phrase.txt（短语）、
+        // 用户词频库（不在包内，不受影响）
+        for name in try fm.contentsOfDirectory(atPath: tmpDir.path) {
+          let dst = appGroupUserDataDirectoryURL.appendingPathComponent(name)
+          if ["default.yaml", "custom_phrase.txt"].contains(name),
+             fm.fileExists(atPath: dst.path) { continue }
+          try? fm.removeItem(at: dst)
+          try fm.moveItem(at: tmpDir.appendingPathComponent(name), to: dst)
+        }
+        try? fm.removeItem(at: tmpDir)
+        // 标记最后写入
+        fm.createFile(atPath: dictMarker.path, contents: Data())
       }
       // 清风输入法第二版：已装用户沙盒 hamster.yaml 一次性迁移
       // （空格旁句号/中英切换/符号键），保留用户布局与皮肤选择
@@ -587,8 +624,8 @@ mkdir -p "${prebuild_dir}/base"
 unzip -q .deps/wanxiang-base.zip -d "${prebuild_dir}/base"
 cp "${prebuild_dir}/base/dicts/"*.dict.yaml "${prebuild_dir}/user/dicts/"
 cp "${prebuild_dir}/base/wanxiang.dict.yaml" "${prebuild_dir}/user/wanxiang.dict.yaml"
-sed -i.bak 's/contextual_suggestions: false/contextual_suggestions: true/' \
-  "${prebuild_dir}/user/wanxiang.schema.yaml" || true
+# 注意：不要打开 contextual_suggestions——包内无 wanxiang-lts-zh-hans.gram
+# 语法模型，octagram 加载失败会导致方案整体加载失败、键盘无候选词（Run#25 实测）
 ls -lh "${prebuild_dir}/user/dicts/jichu.dict.yaml"
 if ! "${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared" > "${prebuild_dir}/deploy.log" 2>&1; then
   echo "::error::rime_deployer --build failed"
@@ -601,7 +638,7 @@ test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml" || { echo "::error::mi
 test -f "${prebuild_dir}/user/build/t9.schema.yaml" || { echo "::error::missing build/t9.schema.yaml"; exit 2; }
 ls -lh "${prebuild_dir}/user/build"
 # 词库升级标记：已装用户沙盒靠此判断重新解压新词库包
-touch "${prebuild_dir}/user/build/cleanime-dict-v18"
+touch "${prebuild_dir}/user/build/cleanime-dict-v18b"
 # 把编译产物 build/ 与升级后的词库一起加回方案包
 (cd "${prebuild_dir}/user" && zip -qry \\
   "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" build dicts wanxiang.dict.yaml wanxiang.schema.yaml)
