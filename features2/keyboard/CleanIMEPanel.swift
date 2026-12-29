@@ -412,7 +412,7 @@ struct CleanIMESoundPack {
   let name: String
 }
 
-/// 6 种键盘音效（每种 3 个变体 WAV：<id>_1/_2/_3.wav）。
+/// 11 种键盘音效（每种 3 个变体 WAV：<id>_1/_2/_3.wav）。
 let cleanIMESoundPacks: [CleanIMESoundPack] = [
   CleanIMESoundPack(id: "qingzhou_blue", name: "青轴"),
   CleanIMESoundPack(id: "chazhou_brown", name: "茶轴"),
@@ -420,6 +420,12 @@ let cleanIMESoundPacks: [CleanIMESoundPack] = [
   CleanIMESoundPack(id: "heizhou_black", name: "黑轴"),
   CleanIMESoundPack(id: "jingdianrong_topre", name: "静电容"),
   CleanIMESoundPack(id: "bomo_membrane", name: "薄膜"),
+  // 独特音效（程序合成，非大众机械轴款）
+  CleanIMESoundPack(id: "daziji_typewriter", name: "老打字机"),
+  CleanIMESoundPack(id: "muyu_woodfish", name: "木鱼"),
+  CleanIMESoundPack(id: "shuidi_droplet", name: "水滴石"),
+  CleanIMESoundPack(id: "jieji_arcade", name: "街机按钮"),
+  CleanIMESoundPack(id: "zhutong_bamboo", name: "竹筒敲击"),
 ]
 
 struct CleanIMESkin {
@@ -428,7 +434,7 @@ struct CleanIMESkin {
   let name: String
 }
 
-/// 6 项皮肤：跟随系统 + customize.py 注入 hamster.yaml 的 5 套预设。
+/// 皮肤清单：跟随系统 + 5 套配色预设 + 12 套图案皮肤。
 let cleanIMESkins: [CleanIMESkin] = [
   CleanIMESkin(id: "system", name: "跟随系统"),
   CleanIMESkin(id: "clean_light", name: "浅色清爽"),
@@ -443,6 +449,13 @@ let cleanIMESkins: [CleanIMESkin] = [
   CleanIMESkin(id: "pattern_tanqianwei", name: "图案・碳纤维"),
   CleanIMESkin(id: "pattern_jiguang", name: "图案・极光"),
   CleanIMESkin(id: "pattern_maomi", name: "图案・猫咪"),
+  // 独特图案皮肤（程序生成纹样，低对比底纹）
+  CleanIMESkin(id: "pattern_dunhuang", name: "图案・敦煌飞天纹样"),
+  CleanIMESkin(id: "pattern_qinghua", name: "图案・青花瓷裂纹"),
+  CleanIMESkin(id: "pattern_heijiao", name: "图案・黑胶唱片纹"),
+  CleanIMESkin(id: "pattern_dianluban", name: "图案・电路板霓虹"),
+  CleanIMESkin(id: "pattern_zhuying", name: "图案・水墨竹影"),
+  CleanIMESkin(id: "pattern_rongyan", name: "图案・熔岩黑曜石"),
 ]
 
 /// 图案皮肤对应的按键配色方案（背景图 + 协调配色）。
@@ -453,6 +466,12 @@ let cleanIMEPatternSkinSchema: [String: String] = [
   "pattern_tanqianwei": "clean_dark",
   "pattern_jiguang": "clean_dark",
   "pattern_maomi": "clean_light",
+  "pattern_dunhuang": "clean_light",
+  "pattern_qinghua": "clean_light",
+  "pattern_heijiao": "clean_dark",
+  "pattern_dianluban": "clean_dark",
+  "pattern_zhuying": "clean_green",
+  "pattern_rongyan": "clean_dark",
 ]
 
 // MARK: - 按键音效引擎
@@ -936,7 +955,7 @@ final class CleanIMEPanelView: UIView {
       skinHintLabel.bottomAnchor.constraint(equalTo: skinsPage.bottomAnchor, constant: -8),
     ])
 
-    // 音效页：顶部开关 + 音量滑杆，下方列表（系统默认 + 6 种）
+    // 音效页：顶部开关 + 音量滑杆，下方列表（系统默认 + 11 种）
     let soundsPage = UIView()
     let soundTitle = makeLabel("按键音效")
     let volumeTitle = makeLabel("音量")
