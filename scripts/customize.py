@@ -544,14 +544,22 @@ rime_deployer="${rime_dist_dir}/dist/bin/rime_deployer"
 # 官方包的 rime_deployer 无 LC_RPATH，依赖 @rpath/librime.1.dylib，
 # 必须显式指定动态库搜索路径，否则 dyld 加载失败（Run #15 exit 2）
 export DYLD_LIBRARY_PATH="${PWD}/${rime_dist_dir}/dist/lib${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
-"${rime_deployer}" --version
+set -x
+"${rime_deployer}" --version || echo "::error::rime_deployer --version failed rc=$?"
 prebuild_dir="$(mktemp -d)"
 mkdir -p "${prebuild_dir}/shared" "${prebuild_dir}/user"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/SharedSupport.zip" -d "${prebuild_dir}/shared"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" -d "${prebuild_dir}/user"
-"${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared"
-test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml"
-test -f "${prebuild_dir}/user/build/t9.schema.yaml"
+ls "${prebuild_dir}/user" | head -30
+if ! "${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared" > "${prebuild_dir}/deploy.log" 2>&1; then
+  echo "::error::rime_deployer --build failed"
+  tail -30 "${prebuild_dir}/deploy.log" | while IFS= read -r line; do echo "::error::${line}"; done
+  exit 2
+fi
+tail -20 "${prebuild_dir}/deploy.log"
+ls -la "${prebuild_dir}/user/build" || echo "::error::no build dir after deploy"
+test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml" || { echo "::error::missing build/wanxiang.schema.yaml"; ls "${prebuild_dir}/user/build" 2>&1 | head -30; exit 2; }
+test -f "${prebuild_dir}/user/build/t9.schema.yaml" || { echo "::error::missing build/t9.schema.yaml"; exit 2; }
 ls -lh "${prebuild_dir}/user/build"
 # 只把编译产物 build/ 加回方案包（不含 installation.yaml / userdb）
 (cd "${prebuild_dir}/user" && zip -qry \\
