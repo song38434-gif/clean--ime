@@ -42,6 +42,8 @@ enum CleanIMESettings {
     static let soundEnabled = "cleanIME.soundEnabled"
     static let soundVolume = "cleanIME.soundVolume"
     static let skinName = "cleanIME.skinName"
+    static let keyboardLayout = "cleanIME.keyboardLayout"
+    static let keyboardSizeScale = "cleanIME.keyboardSizeScale"
     static let lastPasteboardChangeCount = "cleanIME.lastPasteboardChangeCount"
   }
 
@@ -84,6 +86,23 @@ enum CleanIMESettings {
   static var skinName: String {
     get { defaults.string(forKey: Key.skinName) ?? "system" }
     set { defaults.set(newValue, forKey: Key.skinName) }
+  }
+
+  /// 键盘布局：chinese=26键 / chineseNineGrid=九宫格（扩展自己保存，
+  /// 无 App Group 时主 App 设置键盘读不到，故切换入口放键盘面板内）。
+  static var keyboardLayout: String {
+    get { defaults.string(forKey: Key.keyboardLayout) ?? "chinese" }
+    set { defaults.set(newValue, forKey: Key.keyboardLayout) }
+  }
+
+  /// 键盘大小缩放（行高倍率）：0.85小 / 1.0标准 / 1.15大 / 1.3特大。
+  /// 布局配置补丁读同一 key，键盘下次唤起生效。
+  static var keyboardSizeScale: Double {
+    get {
+      let value = defaults.double(forKey: Key.keyboardSizeScale)
+      return value > 0 ? value : 1.0
+    }
+    set { defaults.set(newValue, forKey: Key.keyboardSizeScale) }
   }
 
   /// 上次已记录的剪贴板 changeCount，避免键盘每次唤起重复补记同一条。
@@ -531,7 +550,7 @@ enum CleanIMESkinApplier {
   }
 
   /// 替换首个「<缩进>key: ...」整行的值，保留缩进与其余行。
-  private static func replaceFirst(in text: inout String, key: String, value: String) -> Bool {
+  static func replaceFirst(in text: inout String, key: String, value: String) -> Bool {
     let pattern = "(?m)^(\\s*\(key):).*$"
     guard let regex = try? NSRegularExpression(pattern: pattern),
           let match = regex.firstMatch(
@@ -545,7 +564,46 @@ enum CleanIMESkinApplier {
   }
 }
 
-// MARK: - 面板视图（剪贴板 / 短语 / 皮肤 / 音效 四页）
+// MARK: - 布局应用（26键 / 九宫格，改扩展沙盒 hamster.yaml）
+
+/// 无 App Group 时主 App 里的布局设置写在主 App 沙盒，键盘扩展读不到，
+/// 故布局切换放键盘面板内：改扩展沙盒 hamster.yaml 的 useKeyboardType，
+/// 键盘下次唤起重新读配置生效。九宫格用同一 wanxiang 方案 + t9 映射。
+enum CleanIMELayoutApplier {
+  static let layouts: [(id: String, name: String)] = [
+    ("chinese", "26键全键盘"),
+    ("chineseNineGrid", "九宫格（九键）"),
+  ]
+
+  static let sizes: [(scale: Double, name: String)] = [
+    (0.85, "小"),
+    (1.0, "标准"),
+    (1.15, "大"),
+    (1.3, "特大"),
+  ]
+
+  @discardableResult
+  static func apply(layoutID: String) -> Bool {
+    let url = FileManager.appGroupSharedSupportDirectoryURL
+      .appendingPathComponent("hamster.yaml")
+    guard var text = try? String(contentsOf: url, encoding: .utf8) else {
+      return false
+    }
+    guard CleanIMESkinApplier.replaceFirst(
+      in: &text, key: "useKeyboardType", value: layoutID) else {
+      return false
+    }
+    do {
+      try text.write(to: url, atomically: true, encoding: .utf8)
+      CleanIMESettings.keyboardLayout = layoutID
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+// MARK: - 面板视图（剪贴板 / 短语 / 布局 / 皮肤 / 音效 五页）
 
 /// 覆盖键盘区的面板。点选文字经 onSelect 回调交给 KeyboardRootView
 /// （其再 post cleanIMEInsertText 并隐藏面板）。
@@ -556,13 +614,13 @@ final class CleanIMEPanelView: UIView {
   private let store = CleanIMEStore.shared
 
   private enum Page: Int, CaseIterable {
-    case clipboard, phrases, skins, sounds
+    case clipboard, phrases, layout, skins, sounds
   }
 
   // MARK: 子视图
 
   private let segmentedControl: UISegmentedControl = {
-    let control = UISegmentedControl(items: ["剪贴板", "短语", "皮肤", "音效"])
+    let control = UISegmentedControl(items: ["剪贴板", "短语", "布局", "皮肤", "音效"])
     control.selectedSegmentIndex = 0
     control.translatesAutoresizingMaskIntoConstraints = false
     return control
@@ -587,6 +645,18 @@ final class CleanIMEPanelView: UIView {
     return field
   }()
   private let phraseAddButton = UIButton(type: .system)
+
+  // 布局页
+  private let layoutTable = CleanIMEPanelView.makeTable()
+  private let layoutHintLabel: UILabel = {
+    let label = UILabel()
+    label.text = "选择后收起键盘重新唤起生效"
+    label.font = .systemFont(ofSize: 13)
+    label.textColor = .secondaryLabel
+    label.textAlignment = .center
+    label.translatesAutoresizingMaskIntoConstraints = false
+    return label
+  }()
 
   // 皮肤页
   private let skinsTable = CleanIMEPanelView.makeTable()
@@ -683,6 +753,19 @@ final class CleanIMEPanelView: UIView {
       phrasesTable.bottomAnchor.constraint(equalTo: phrasesPage.bottomAnchor),
     ])
 
+    // 布局页：列表 + 底部提示
+    let layoutPage = UIView()
+    [layoutTable, layoutHintLabel].forEach { layoutPage.addSubview($0) }
+    NSLayoutConstraint.activate([
+      layoutTable.topAnchor.constraint(equalTo: layoutPage.topAnchor),
+      layoutTable.leadingAnchor.constraint(equalTo: layoutPage.leadingAnchor),
+      layoutTable.trailingAnchor.constraint(equalTo: layoutPage.trailingAnchor),
+      layoutTable.bottomAnchor.constraint(equalTo: layoutHintLabel.topAnchor, constant: -4),
+      layoutHintLabel.leadingAnchor.constraint(equalTo: layoutPage.leadingAnchor, constant: 16),
+      layoutHintLabel.trailingAnchor.constraint(equalTo: layoutPage.trailingAnchor, constant: -16),
+      layoutHintLabel.bottomAnchor.constraint(equalTo: layoutPage.bottomAnchor, constant: -8),
+    ])
+
     // 皮肤页：列表 + 底部提示
     let skinsPage = UIView()
     [skinsTable, skinHintLabel].forEach { skinsPage.addSubview($0) }
@@ -721,7 +804,7 @@ final class CleanIMEPanelView: UIView {
       soundsTable.bottomAnchor.constraint(equalTo: soundsPage.bottomAnchor),
     ])
 
-    pageContainers = [clipboardPage, phrasesPage, skinsPage, soundsPage]
+    pageContainers = [clipboardPage, phrasesPage, layoutPage, skinsPage, soundsPage]
     for page in pageContainers {
       page.translatesAutoresizingMaskIntoConstraints = false
       addSubview(page)
@@ -754,7 +837,7 @@ final class CleanIMEPanelView: UIView {
     phraseTextField.delegate = self
     soundSwitch.addTarget(self, action: #selector(soundSwitchChanged), for: .valueChanged)
     volumeSlider.addTarget(self, action: #selector(volumeChanged), for: .valueChanged)
-    for table in [clipboardTable, phrasesTable, skinsTable, soundsTable] {
+    for table in [clipboardTable, phrasesTable, layoutTable, skinsTable, soundsTable] {
       table.dataSource = self
       table.delegate = self
     }
@@ -783,6 +866,7 @@ final class CleanIMEPanelView: UIView {
     volumeSlider.value = CleanIMESettings.soundVolume
     clipboardTable.reloadData()
     phrasesTable.reloadData()
+    layoutTable.reloadData()
     skinsTable.reloadData()
     soundsTable.reloadData()
     updateEmptyStates()
@@ -861,10 +945,24 @@ extension CleanIMEPanelView: UITextFieldDelegate {
 // MARK: - UITableViewDataSource / Delegate
 
 extension CleanIMEPanelView: UITableViewDataSource, UITableViewDelegate {
+  func numberOfSections(in tableView: UITableView) -> Int {
+    tableView == layoutTable ? 2 : 1
+  }
+
+  func tableView(
+    _ tableView: UITableView, titleForHeaderInSection section: Int
+  ) -> String? {
+    guard tableView == layoutTable else { return nil }
+    return section == 0 ? "键盘布局" : "键盘大小"
+  }
+
   func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
     switch tableView {
     case clipboardTable: return store.clipboardItems.count
     case phrasesTable: return store.phrases.count
+    case layoutTable:
+      return section == 0 ? CleanIMELayoutApplier.layouts.count
+        : CleanIMELayoutApplier.sizes.count
     case skinsTable: return cleanIMESkins.count
     case soundsTable: return cleanIMESoundPacks.count + 1
     default: return 0
@@ -886,6 +984,17 @@ extension CleanIMEPanelView: UITableViewDataSource, UITableViewDelegate {
     case phrasesTable:
       let phrase = store.phrases[indexPath.row]
       cell.textLabel?.text = (phrase.pinned ? "📌 " : "") + phrase.text
+    case layoutTable:
+      if indexPath.section == 0 {
+        let layout = CleanIMELayoutApplier.layouts[indexPath.row]
+        cell.textLabel?.text = layout.name
+        cell.accessoryType = layout.id == CleanIMESettings.keyboardLayout ? .checkmark : .none
+      } else {
+        let size = CleanIMELayoutApplier.sizes[indexPath.row]
+        cell.textLabel?.text = size.name
+        cell.accessoryType = abs(size.scale - CleanIMESettings.keyboardSizeScale) < 0.01
+          ? .checkmark : .none
+      }
     case skinsTable:
       let skin = cleanIMESkins[indexPath.row]
       cell.textLabel?.text = skin.name
@@ -912,6 +1021,20 @@ extension CleanIMEPanelView: UITableViewDataSource, UITableViewDelegate {
       onSelect?(store.clipboardItems[indexPath.row].text)
     case phrasesTable:
       onSelect?(store.phrases[indexPath.row].text)
+    case layoutTable:
+      if indexPath.section == 0 {
+        let layout = CleanIMELayoutApplier.layouts[indexPath.row]
+        if CleanIMELayoutApplier.apply(layoutID: layout.id) {
+          layoutHintLabel.text = "已选择「\(layout.name)」，收起键盘重新唤起生效"
+        } else {
+          layoutHintLabel.text = "布局写入失败，请重试"
+        }
+      } else {
+        let size = CleanIMELayoutApplier.sizes[indexPath.row]
+        CleanIMESettings.keyboardSizeScale = size.scale
+        layoutHintLabel.text = "键盘大小「\(size.name)」，收起键盘重新唤起生效"
+      }
+      layoutTable.reloadData()
     case skinsTable:
       let skin = cleanIMESkins[indexPath.row]
       if CleanIMESkinApplier.apply(skinID: skin.id) {

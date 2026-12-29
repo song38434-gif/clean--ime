@@ -169,6 +169,10 @@ def customize_hamster_yaml(root: Path) -> None:
     lines = text.splitlines()
     lines = set_yaml_value(lines, "general", "enableAppleCloud", "false")
     lines = set_yaml_value(lines, "keyboard", "useKeyboardType", "chinese")
+    # 借鉴微信输入法简洁布局：空格旁句号键 + 中英切换键 + 符号键
+    lines = set_yaml_value(lines, "keyboard", "displaySpaceRightButton", "true")
+    lines = set_yaml_value(lines, "keyboard", "displayChineseEnglishSwitchButton", "true")
+    lines = set_yaml_value(lines, "keyboard", "displayClassifySymbolButton", "true")
     new = "\n".join(lines) + "\n"
     # 自定义键盘空格键上的加载文案同步改名（仅显示）
     new = new.replace('loadingText: "仓输入法"', f'loadingText: "{APP_DISPLAY_NAME}"')
@@ -264,6 +268,26 @@ def patch_no_app_group_fallback(root: Path) -> None:
                                withIntermediateDirectories: true, attributes: nil)
         try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
                          pathEncoding: .utf8)
+      }
+      // 清风输入法第二版：已装用户沙盒 hamster.yaml 一次性迁移
+      // （空格旁句号/中英切换/符号键），保留用户布局与皮肤选择
+      let yamlURL = appGroupSharedSupportDirectoryURL
+        .appendingPathComponent("hamster.yaml")
+      if var yaml = try? String(contentsOf: yamlURL, encoding: .utf8),
+         !yaml.contains("# cleanIME-v2") {
+        for key in ["displaySpaceRightButton",
+                    "displayChineseEnglishSwitchButton",
+                    "displayClassifySymbolButton"] {
+          if let regex = try? NSRegularExpression(
+            pattern: "(?m)^(\\s*\\(key):).*$") {
+            yaml = regex.stringByReplacingMatches(
+              in: yaml,
+              range: NSRange(yaml.startIndex..., in: yaml),
+              withTemplate: "$1 true")
+          }
+        }
+        yaml += "\\n# cleanIME-v2\\n"
+        try? yaml.write(to: yamlURL, atomically: true, encoding: .utf8)
       }
     } catch {
       Logger.statistics.error("bootstrap keyboard sandbox error: \\(error.localizedDescription)")
