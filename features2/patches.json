@@ -1,102 +1,187 @@
 [
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
-  "old": "  // TODO: 常用功能栏\n  lazy var commonFunctionBar: UIView = {\n    let view = UIView(frame: .zero)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()",
-  "new": "  // TODO: 常用功能栏\n  lazy var commonFunctionBar: UIView = {\n    let view = UIView(frame: .zero)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()\n\n  // 清风输入法第二版：剪贴板/短语/皮肤/音效面板按钮\n  lazy var cleanIMEPanelButton: UIButton = {\n    let button = UIButton(type: .custom)\n    button.translatesAutoresizingMaskIntoConstraints = false\n    button.setImage(UIImage(systemName: \"gearshape\"), for: .normal)\n    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 18), scale: .default), forImageIn: .normal)\n    button.tintColor = style.toolbarButtonFrontColor\n    button.backgroundColor = style.toolbarButtonBackgroundColor\n    button.addTarget(self, action: #selector(cleanIMEPanelTouchDownAction), for: .touchDown)\n    button.addTarget(self, action: #selector(cleanIMEPanelTouchUpAction), for: .touchUpInside)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchCancel)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchUpOutside)\n    return button\n  }()"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
-  "old": "  override func constructViewHierarchy() {\n    addSubview(commonFunctionBar)\n    if keyboardContext.displayAppIconButton {\n      commonFunctionBar.addSubview(iconButton)\n    }",
-  "new": "  override func constructViewHierarchy() {\n    addSubview(commonFunctionBar)\n    // 清风输入法第二版：面板按钮常驻常用功能栏\n    commonFunctionBar.addSubview(cleanIMEPanelButton)\n    if keyboardContext.displayAppIconButton {\n      commonFunctionBar.addSubview(iconButton)\n    }"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
-  "old": "    NSLayoutConstraint.activate(constraints)\n  }\n\n  override func setupAppearance() {",
-  "new": "    // 清风输入法第二版：面板按钮约束（iconButton 显示时在其右侧 44pt 处，否则贴左）\n    constraints.append(contentsOf: [\n      cleanIMEPanelButton.leadingAnchor.constraint(\n        equalTo: commonFunctionBar.leadingAnchor,\n        constant: keyboardContext.displayAppIconButton ? 44 : 0),\n      cleanIMEPanelButton.widthAnchor.constraint(equalToConstant: 44),\n      cleanIMEPanelButton.topAnchor.constraint(equalTo: commonFunctionBar.topAnchor),\n      cleanIMEPanelButton.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),\n    ])\n\n    NSLayoutConstraint.activate(constraints)\n  }\n\n  override func setupAppearance() {"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
-  "old": "  override func setupAppearance() {\n    self.style = appearance.candidateBarStyle\n    if keyboardContext.displayAppIconButton {\n      iconButton.tintColor = style.toolbarButtonFrontColor\n    }",
-  "new": "  override func setupAppearance() {\n    self.style = appearance.candidateBarStyle\n    // 清风输入法第二版：面板按钮跟随工具栏配色\n    cleanIMEPanelButton.tintColor = style.toolbarButtonFrontColor\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n    if keyboardContext.displayAppIconButton {\n      iconButton.tintColor = style.toolbarButtonFrontColor\n    }"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
-  "old": "  @objc func touchCancel() {\n    dismissKeyboardButton.backgroundColor = style.toolbarButtonBackgroundColor\n    iconButton.backgroundColor = style.toolbarButtonBackgroundColor\n  }",
-  "new": "  // 清风输入法第二版：面板按钮动作，通知 KeyboardRootView 切换面板显隐\n  @objc func cleanIMEPanelTouchDownAction() {\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonPressedBackgroundColor\n  }\n\n  @objc func cleanIMEPanelTouchUpAction() {\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n    NotificationCenter.default.post(name: .cleanIMEPanelToggle, object: nil)\n  }\n\n  @objc func touchCancel() {\n    dismissKeyboardButton.backgroundColor = style.toolbarButtonBackgroundColor\n    iconButton.backgroundColor = style.toolbarButtonBackgroundColor\n    // 清风输入法第二版\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n  }"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
-  "old": "  /// 工具栏\n  private lazy var toolbarView: UIView = {\n    let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()",
-  "new": "  /// 工具栏\n  private lazy var toolbarView: UIView = {\n    let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()\n\n  // 清风输入法第二版：剪贴板/短语/皮肤/音效面板（初始隐藏，覆盖键盘区）\n  private lazy var cleanIMEPanelView: CleanIMEPanelView = {\n    let view = CleanIMEPanelView()\n    view.translatesAutoresizingMaskIntoConstraints = false\n    view.isHidden = true\n    view.onSelect = { [weak self] text in\n      self?.cleanIMEPanelView.isHidden = true\n      NotificationCenter.default.post(\n        name: .cleanIMEInsertText, object: nil, userInfo: [\"text\": text])\n    }\n    return view\n  }()"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
-  "old": "  override func constructViewHierarchy() {\n    if keyboardContext.enableToolbar {\n      addSubview(toolbarView)\n      addSubview(primaryKeyboardView)\n    } else {\n      addSubview(primaryKeyboardView)\n    }\n  }",
-  "new": "  override func constructViewHierarchy() {\n    if keyboardContext.enableToolbar {\n      addSubview(toolbarView)\n      addSubview(primaryKeyboardView)\n    } else {\n      addSubview(primaryKeyboardView)\n    }\n    // 清风输入法第二版：面板置于最上层（显示时还会 bringSubviewToFront 兜底）\n    addSubview(cleanIMEPanelView)\n  }"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
-  "old": "  /// 激活约束\n  override func activateViewConstraints() {\n    if keyboardContext.enableToolbar {",
-  "new": "  /// 激活约束\n  override func activateViewConstraints() {\n    // 清风输入法第二版：面板约束（覆盖键盘区，保留工具栏可见以便再次点按关闭）\n    NSLayoutConstraint.activate([\n      cleanIMEPanelView.topAnchor.constraint(\n        equalTo: keyboardContext.enableToolbar ? toolbarView.bottomAnchor : topAnchor),\n      cleanIMEPanelView.bottomAnchor.constraint(equalTo: bottomAnchor),\n      cleanIMEPanelView.leadingAnchor.constraint(equalTo: leadingAnchor),\n      cleanIMEPanelView.trailingAnchor.constraint(equalTo: trailingAnchor),\n    ])\n\n    if keyboardContext.enableToolbar {"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
-  "old": "  func combine() {\n    // 在开启工具栏的状态下，根据候选状态调节候选栏区域大小",
-  "new": "  func combine() {\n    // 清风输入法第二版：工具栏按钮切换面板显隐，显示时刷新\n    NotificationCenter.default.publisher(for: .cleanIMEPanelToggle)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] _ in\n        guard let self = self else { return }\n        cleanIMEPanelView.isHidden.toggle()\n        if !cleanIMEPanelView.isHidden {\n          bringSubviewToFront(cleanIMEPanelView)\n          cleanIMEPanelView.reload()\n        }\n      }\n      .store(in: &subscriptions)\n\n    // 清风输入法第二版：开始组字（userInputKey 非空）时自动隐藏面板\n    rimeContext.userInputKeyPublished\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] inputKey in\n        guard let self = self, !inputKey.isEmpty else { return }\n        cleanIMEPanelView.isHidden = true\n      }\n      .store(in: &subscriptions)\n\n    // 在开启工具栏的状态下，根据候选状态调节候选栏区域大小"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
-  "old": "  override open func viewWillAppear(_ animated: Bool) {\n    super.viewWillAppear(animated)\n    setupRIME()\n    viewWillSetupKeyboard()\n    viewWillSyncWithContext()",
-  "new": "  override open func viewWillAppear(_ animated: Bool) {\n    super.viewWillAppear(animated)\n    setupRIME()\n    viewWillSetupKeyboard()\n    viewWillSyncWithContext()\n\n    // 清风输入法第二版：按键音效引擎 + 剪贴板采集 + 面板上屏监听\n    CleanIMEAudioEngine.install()\n    ClipboardCapture.shared.start(hasFullAccess: hasFullAccess)\n    cleanIMESetupInsertObserverIfNeeded()"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
-  "old": "  override open func viewDidAppear(_ animated: Bool) {\n    super.viewDidAppear(animated)\n//    viewWillHandleDictationResult()\n  }",
-  "new": "  override open func viewDidAppear(_ animated: Bool) {\n    super.viewDidAppear(animated)\n//    viewWillHandleDictationResult()\n  }\n\n  // 清风输入法第二版：键盘收起时停止剪贴板监听\n  override open func viewWillDisappear(_ animated: Bool) {\n    super.viewWillDisappear(animated)\n    ClipboardCapture.shared.stop()\n  }\n\n  // 清风输入法第二版：面板点选上屏（只注册一次，viewWillAppear 会多次调用）\n  private func cleanIMESetupInsertObserverIfNeeded() {\n    guard !cleanIMEInsertObserverInstalled else { return }\n    cleanIMEInsertObserverInstalled = true\n    NotificationCenter.default.publisher(for: .cleanIMEInsertText)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] notification in\n        guard let self = self,\n              let text = notification.userInfo?[\"text\"] as? String,\n              !text.isEmpty else { return }\n        // 先清组字与内嵌标记，再上屏，避免拼音残留\n        rimeContext.reset()\n        textDocumentProxy.setMarkedText(\"\", selectedRange: NSRange(location: 0, length: 0))\n        textDocumentProxy.insertText(text)\n      }\n      .store(in: &cancellables)\n  }"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
-  "old": "  var cancellables = Set<AnyCancellable>()",
-  "new": "  var cancellables = Set<AnyCancellable>()\n\n  // 清风输入法第二版：面板上屏监听是否已注册\n  private var cleanIMEInsertObserverInstalled = false"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/Model/SettingsSubView.swift",
-  "old": "  /// 备份页面\n  case backup",
-  "new": "  /// 备份页面\n  case backup\n\n  /// 清风输入法第二版：同步（WebDAV）页面\n  case sync"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
-  "old": "  func makeBackupViewController() -> BackupViewController",
-  "new": "  func makeBackupViewController() -> BackupViewController\n  // 清风输入法第二版：同步（WebDAV）页面工厂\n  func makeSyncSettingsViewController() -> CleanIMESyncViewController"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
-  "old": "  private lazy var backupViewController: BackupViewController\n    = subViewControllerFactory.makeBackupViewController()",
-  "new": "  private lazy var backupViewController: BackupViewController\n    = subViewControllerFactory.makeBackupViewController()\n\n  // 清风输入法第二版：同步（WebDAV）页面\n  private lazy var syncSettingsViewController: CleanIMESyncViewController\n    = subViewControllerFactory.makeSyncSettingsViewController()"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
-  "old": "    case .backup:\n      presentBackupViewController()",
-  "new": "    case .backup:\n      presentBackupViewController()\n    case .sync: // 清风输入法第二版\n      presentSyncSettingsViewController()"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
-  "old": "  func presentBackupViewController() {\n    presentViewController(backupViewController)\n  }",
-  "new": "  func presentBackupViewController() {\n    presentViewController(backupViewController)\n  }\n\n  // 清风输入法第二版：同步（WebDAV）页面\n  func presentSyncSettingsViewController() {\n    presentViewController(syncSettingsViewController)\n  }"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/HamsterAppDependencyContainer.swift",
-  "old": "  func makeBackupViewController() -> BackupViewController {\n    let backupViewController = BackupViewController(backupViewModel: backupViewModel)\n    return backupViewController\n  }",
-  "new": "  func makeBackupViewController() -> BackupViewController {\n    let backupViewController = BackupViewController(backupViewModel: backupViewModel)\n    return backupViewController\n  }\n\n  // 清风输入法第二版：同步（WebDAV）页面，无依赖注入（自带 Keychain/文件逻辑）\n  func makeSyncSettingsViewController() -> CleanIMESyncViewController {\n    CleanIMESyncViewController()\n  }"
- },
- {
-  "file": "Packages/HamsteriOS/Sources/ViewModel/Settings/SettingsViewModel.swift",
-  "old": "        .init(\n          icon: UIImage(systemName: \"externaldrive.badge.timemachine\")!,\n          text: \"软件备份\",\n          accessoryType: .disclosureIndicator,\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.backup)\n          }\n        ),",
-  "new": "        .init(\n          icon: UIImage(systemName: \"externaldrive.badge.timemachine\")!,\n          text: \"软件备份\",\n          accessoryType: .disclosureIndicator,\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.backup)\n          }\n        ),\n        // 清风输入法第二版：同步（WebDAV）入口\n        .init(\n          icon: UIImage(systemName: \"arrow.triangle.2.circlepath\")!,\n          text: \"同步（WebDAV）\",\n          accessoryType: .disclosureIndicator,\n          navigationLinkLabel: { CleanIMESyncSettingsStore.isEnabled ? \"启用\" : \"禁用\" },\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.sync)\n          }\n        ),"
- },
- {
-  "file": "Packages/HamsterKeyboardKit/Sources/KeyboardKit/Layout/KeyboardLayoutConfiguration.swift",
-  "old": "  static func standard(\n    for context: KeyboardContext\n  ) -> KeyboardLayoutConfiguration\n  {\n    standard(\n      forDevice: context.isKeyboardFloating ? .phone : context.deviceType,\n      screenSize: context.screenSize,\n      orientation: context.interfaceOrientation)\n  }",
-  "new": "  static func standard(\n    for context: KeyboardContext\n  ) -> KeyboardLayoutConfiguration\n  {\n    // 清风输入法第二版：键盘大小缩放（面板「布局」页设置，扩展沙盒保存）\n    var config = standard(\n      forDevice: context.isKeyboardFloating ? .phone : context.deviceType,\n      screenSize: context.screenSize,\n      orientation: context.interfaceOrientation)\n    let scale = UserDefaults.standard.double(forKey: \"cleanIME.keyboardSizeScale\")\n    if scale > 0 {\n      config.rowHeight *= CGFloat(scale)\n    }\n    return config\n  }"
- }
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  // TODO: 常用功能栏\n  lazy var commonFunctionBar: UIView = {\n    let view = UIView(frame: .zero)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()",
+    "new": "  // TODO: 常用功能栏\n  lazy var commonFunctionBar: UIView = {\n    let view = UIView(frame: .zero)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()\n\n  // 清风输入法第二版：剪贴板/短语/皮肤/音效面板按钮\n  lazy var cleanIMEPanelButton: UIButton = {\n    let button = UIButton(type: .custom)\n    button.translatesAutoresizingMaskIntoConstraints = false\n    button.setImage(UIImage(systemName: \"gearshape\"), for: .normal)\n    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 18), scale: .default), forImageIn: .normal)\n    button.tintColor = style.toolbarButtonFrontColor\n    button.backgroundColor = style.toolbarButtonBackgroundColor\n    button.addTarget(self, action: #selector(cleanIMEPanelTouchDownAction), for: .touchDown)\n    button.addTarget(self, action: #selector(cleanIMEPanelTouchUpAction), for: .touchUpInside)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchCancel)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchUpOutside)\n    return button\n  }()"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  override func constructViewHierarchy() {\n    addSubview(commonFunctionBar)\n    if keyboardContext.displayAppIconButton {\n      commonFunctionBar.addSubview(iconButton)\n    }",
+    "new": "  override func constructViewHierarchy() {\n    addSubview(commonFunctionBar)\n    // 清风输入法第二版：面板按钮常驻常用功能栏\n    commonFunctionBar.addSubview(cleanIMEPanelButton)\n    if keyboardContext.displayAppIconButton {\n      commonFunctionBar.addSubview(iconButton)\n    }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "    NSLayoutConstraint.activate(constraints)\n  }\n\n  override func setupAppearance() {",
+    "new": "    // 清风输入法第二版：面板按钮约束（iconButton 显示时在其右侧 44pt 处，否则贴左）\n    constraints.append(contentsOf: [\n      cleanIMEPanelButton.leadingAnchor.constraint(\n        equalTo: commonFunctionBar.leadingAnchor,\n        constant: keyboardContext.displayAppIconButton ? 44 : 0),\n      cleanIMEPanelButton.widthAnchor.constraint(equalToConstant: 44),\n      cleanIMEPanelButton.topAnchor.constraint(equalTo: commonFunctionBar.topAnchor),\n      cleanIMEPanelButton.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),\n    ])\n\n    NSLayoutConstraint.activate(constraints)\n  }\n\n  override func setupAppearance() {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  override func setupAppearance() {\n    self.style = appearance.candidateBarStyle\n    if keyboardContext.displayAppIconButton {\n      iconButton.tintColor = style.toolbarButtonFrontColor\n    }",
+    "new": "  override func setupAppearance() {\n    self.style = appearance.candidateBarStyle\n    // 清风输入法第二版：面板按钮跟随工具栏配色\n    cleanIMEPanelButton.tintColor = style.toolbarButtonFrontColor\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n    if keyboardContext.displayAppIconButton {\n      iconButton.tintColor = style.toolbarButtonFrontColor\n    }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  @objc func touchCancel() {\n    dismissKeyboardButton.backgroundColor = style.toolbarButtonBackgroundColor\n    iconButton.backgroundColor = style.toolbarButtonBackgroundColor\n  }",
+    "new": "  // 清风输入法第二版：面板按钮动作，通知 KeyboardRootView 切换面板显隐\n  @objc func cleanIMEPanelTouchDownAction() {\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonPressedBackgroundColor\n  }\n\n  @objc func cleanIMEPanelTouchUpAction() {\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n    NotificationCenter.default.post(name: .cleanIMEPanelToggle, object: nil)\n  }\n\n  @objc func touchCancel() {\n    dismissKeyboardButton.backgroundColor = style.toolbarButtonBackgroundColor\n    iconButton.backgroundColor = style.toolbarButtonBackgroundColor\n    // 清风输入法第二版\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n  }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  /// 工具栏\n  private lazy var toolbarView: UIView = {\n    let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()",
+    "new": "  /// 工具栏\n  private lazy var toolbarView: UIView = {\n    let view = KeyboardToolbarView(appearance: appearance, actionHandler: actionHandler, keyboardContext: keyboardContext, rimeContext: rimeContext)\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()\n\n  // 清风输入法第二版：剪贴板/短语/皮肤/音效面板（初始隐藏，覆盖键盘区）\n  private lazy var cleanIMEPanelView: CleanIMEPanelView = {\n    let view = CleanIMEPanelView()\n    view.translatesAutoresizingMaskIntoConstraints = false\n    view.isHidden = true\n    view.onSelect = { [weak self] text in\n      self?.cleanIMEPanelView.isHidden = true\n      NotificationCenter.default.post(\n        name: .cleanIMEInsertText, object: nil, userInfo: [\"text\": text])\n    }\n    return view\n  }()"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  override func constructViewHierarchy() {\n    if keyboardContext.enableToolbar {\n      addSubview(toolbarView)\n      addSubview(primaryKeyboardView)\n    } else {\n      addSubview(primaryKeyboardView)\n    }\n  }",
+    "new": "  override func constructViewHierarchy() {\n    if keyboardContext.enableToolbar {\n      addSubview(toolbarView)\n      addSubview(primaryKeyboardView)\n    } else {\n      addSubview(primaryKeyboardView)\n    }\n    // 清风输入法第二版：面板置于最上层（显示时还会 bringSubviewToFront 兜底）\n    addSubview(cleanIMEPanelView)\n  }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  /// 激活约束\n  override func activateViewConstraints() {\n    if keyboardContext.enableToolbar {",
+    "new": "  /// 激活约束\n  override func activateViewConstraints() {\n    // 清风输入法第二版：面板约束（覆盖键盘区，保留工具栏可见以便再次点按关闭）\n    NSLayoutConstraint.activate([\n      cleanIMEPanelView.topAnchor.constraint(\n        equalTo: keyboardContext.enableToolbar ? toolbarView.bottomAnchor : topAnchor),\n      cleanIMEPanelView.bottomAnchor.constraint(equalTo: bottomAnchor),\n      cleanIMEPanelView.leadingAnchor.constraint(equalTo: leadingAnchor),\n      cleanIMEPanelView.trailingAnchor.constraint(equalTo: trailingAnchor),\n    ])\n\n    if keyboardContext.enableToolbar {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  func combine() {\n    // 在开启工具栏的状态下，根据候选状态调节候选栏区域大小",
+    "new": "  func combine() {\n    // 清风输入法第二版：工具栏按钮切换面板显隐，显示时刷新\n    NotificationCenter.default.publisher(for: .cleanIMEPanelToggle)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] _ in\n        guard let self = self else { return }\n        cleanIMEPanelView.isHidden.toggle()\n        if !cleanIMEPanelView.isHidden {\n          bringSubviewToFront(cleanIMEPanelView)\n          cleanIMEPanelView.reload()\n        }\n      }\n      .store(in: &subscriptions)\n\n    // 清风输入法第二版：开始组字（userInputKey 非空）时自动隐藏面板\n    rimeContext.userInputKeyPublished\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] inputKey in\n        guard let self = self, !inputKey.isEmpty else { return }\n        cleanIMEPanelView.isHidden = true\n      }\n      .store(in: &subscriptions)\n\n    // 在开启工具栏的状态下，根据候选状态调节候选栏区域大小"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "  override open func viewWillAppear(_ animated: Bool) {\n    super.viewWillAppear(animated)\n    setupRIME()\n    viewWillSetupKeyboard()\n    viewWillSyncWithContext()",
+    "new": "  override open func viewWillAppear(_ animated: Bool) {\n    super.viewWillAppear(animated)\n    setupRIME()\n    viewWillSetupKeyboard()\n    viewWillSyncWithContext()\n\n    // 清风输入法第二版：按键音效引擎 + 剪贴板采集 + 面板上屏监听\n    CleanIMEAudioEngine.install()\n    ClipboardCapture.shared.start(hasFullAccess: hasFullAccess)\n    cleanIMESetupInsertObserverIfNeeded()"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "  override open func viewDidAppear(_ animated: Bool) {\n    super.viewDidAppear(animated)\n//    viewWillHandleDictationResult()\n  }",
+    "new": "  override open func viewDidAppear(_ animated: Bool) {\n    super.viewDidAppear(animated)\n//    viewWillHandleDictationResult()\n  }\n\n  // 清风输入法第二版：键盘收起时停止剪贴板监听\n  override open func viewWillDisappear(_ animated: Bool) {\n    super.viewWillDisappear(animated)\n    ClipboardCapture.shared.stop()\n  }\n\n  // 清风输入法第二版：面板点选上屏（只注册一次，viewWillAppear 会多次调用）\n  private func cleanIMESetupInsertObserverIfNeeded() {\n    guard !cleanIMEInsertObserverInstalled else { return }\n    cleanIMEInsertObserverInstalled = true\n    NotificationCenter.default.publisher(for: .cleanIMEInsertText)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] notification in\n        guard let self = self,\n              let text = notification.userInfo?[\"text\"] as? String,\n              !text.isEmpty else { return }\n        // 先清组字与内嵌标记，再上屏，避免拼音残留\n        rimeContext.reset()\n        textDocumentProxy.setMarkedText(\"\", selectedRange: NSRange(location: 0, length: 0))\n        textDocumentProxy.insertText(text)\n      }\n      .store(in: &cancellables)\n  }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "  var cancellables = Set<AnyCancellable>()",
+    "new": "  var cancellables = Set<AnyCancellable>()\n\n  // 清风输入法第二版：面板上屏监听是否已注册\n  private var cleanIMEInsertObserverInstalled = false"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/Model/SettingsSubView.swift",
+    "old": "  /// 备份页面\n  case backup",
+    "new": "  /// 备份页面\n  case backup\n\n  /// 清风输入法第二版：同步（WebDAV）页面\n  case sync"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
+    "old": "  func makeBackupViewController() -> BackupViewController",
+    "new": "  func makeBackupViewController() -> BackupViewController\n  // 清风输入法第二版：同步（WebDAV）页面工厂\n  func makeSyncSettingsViewController() -> CleanIMESyncViewController"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
+    "old": "  private lazy var backupViewController: BackupViewController\n    = subViewControllerFactory.makeBackupViewController()",
+    "new": "  private lazy var backupViewController: BackupViewController\n    = subViewControllerFactory.makeBackupViewController()\n\n  // 清风输入法第二版：同步（WebDAV）页面\n  private lazy var syncSettingsViewController: CleanIMESyncViewController\n    = subViewControllerFactory.makeSyncSettingsViewController()"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
+    "old": "    case .backup:\n      presentBackupViewController()",
+    "new": "    case .backup:\n      presentBackupViewController()\n    case .sync: // 清风输入法第二版\n      presentSyncSettingsViewController()"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/UILayer/Main/MainViewController.swift",
+    "old": "  func presentBackupViewController() {\n    presentViewController(backupViewController)\n  }",
+    "new": "  func presentBackupViewController() {\n    presentViewController(backupViewController)\n  }\n\n  // 清风输入法第二版：同步（WebDAV）页面\n  func presentSyncSettingsViewController() {\n    presentViewController(syncSettingsViewController)\n  }"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/HamsterAppDependencyContainer.swift",
+    "old": "  func makeBackupViewController() -> BackupViewController {\n    let backupViewController = BackupViewController(backupViewModel: backupViewModel)\n    return backupViewController\n  }",
+    "new": "  func makeBackupViewController() -> BackupViewController {\n    let backupViewController = BackupViewController(backupViewModel: backupViewModel)\n    return backupViewController\n  }\n\n  // 清风输入法第二版：同步（WebDAV）页面，无依赖注入（自带 Keychain/文件逻辑）\n  func makeSyncSettingsViewController() -> CleanIMESyncViewController {\n    CleanIMESyncViewController()\n  }"
+  },
+  {
+    "file": "Packages/HamsteriOS/Sources/ViewModel/Settings/SettingsViewModel.swift",
+    "old": "        .init(\n          icon: UIImage(systemName: \"externaldrive.badge.timemachine\")!,\n          text: \"软件备份\",\n          accessoryType: .disclosureIndicator,\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.backup)\n          }\n        ),",
+    "new": "        .init(\n          icon: UIImage(systemName: \"externaldrive.badge.timemachine\")!,\n          text: \"软件备份\",\n          accessoryType: .disclosureIndicator,\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.backup)\n          }\n        ),\n        // 清风输入法第二版：同步（WebDAV）入口\n        .init(\n          icon: UIImage(systemName: \"arrow.triangle.2.circlepath\")!,\n          text: \"同步（WebDAV）\",\n          accessoryType: .disclosureIndicator,\n          navigationLinkLabel: { CleanIMESyncSettingsStore.isEnabled ? \"启用\" : \"禁用\" },\n          navigationAction: { [unowned self] in\n            self.mainViewModel.subViewSubject.send(.sync)\n          }\n        ),"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/KeyboardKit/Layout/KeyboardLayoutConfiguration.swift",
+    "old": "  static func standard(\n    for context: KeyboardContext\n  ) -> KeyboardLayoutConfiguration\n  {\n    standard(\n      forDevice: context.isKeyboardFloating ? .phone : context.deviceType,\n      screenSize: context.screenSize,\n      orientation: context.interfaceOrientation)\n  }",
+    "new": "  static func standard(\n    for context: KeyboardContext\n  ) -> KeyboardLayoutConfiguration\n  {\n    // 清风输入法第二版：键盘大小缩放（面板「布局」页设置，扩展沙盒保存）\n    var config = standard(\n      forDevice: context.isKeyboardFloating ? .phone : context.deviceType,\n      screenSize: context.screenSize,\n      orientation: context.interfaceOrientation)\n    let scale = UserDefaults.standard.double(forKey: \"cleanIME.keyboardSizeScale\")\n    if scale > 0 {\n      config.rowHeight *= CGFloat(scale)\n    }\n    return config\n  }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  /// 候选文字视图\n  lazy var candidateBarView: CandidateBarView = {",
+    "new": "  // 清风输入法：剪贴板入口按钮（工具栏主页一点直达剪贴板历史/短语）\n  lazy var cleanIMEClipboardButton: UIButton = {\n    let button = UIButton(type: .custom)\n    button.translatesAutoresizingMaskIntoConstraints = false\n    button.setImage(UIImage(systemName: \"doc.on.clipboard\"), for: .normal)\n    button.setPreferredSymbolConfiguration(.init(font: .systemFont(ofSize: 18), scale: .default), forImageIn: .normal)\n    button.tintColor = style.toolbarButtonFrontColor\n    button.backgroundColor = style.toolbarButtonBackgroundColor\n    button.accessibilityLabel = \"剪贴板\"\n    button.addTarget(self, action: #selector(cleanIMEClipboardTouchDownAction), for: .touchDown)\n    button.addTarget(self, action: #selector(cleanIMEClipboardTouchUpAction), for: .touchUpInside)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchCancel)\n    button.addTarget(self, action: #selector(touchCancel), for: .touchUpOutside)\n    return button\n  }()\n\n  /// 候选文字视图\n  lazy var candidateBarView: CandidateBarView = {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "    // 清风输入法第二版：面板按钮常驻常用功能栏\n    commonFunctionBar.addSubview(cleanIMEPanelButton)",
+    "new": "    // 清风输入法第二版：面板按钮常驻常用功能栏\n    commonFunctionBar.addSubview(cleanIMEPanelButton)\n    commonFunctionBar.addSubview(cleanIMEClipboardButton)"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "      cleanIMEPanelButton.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),\n    ])",
+    "new": "      cleanIMEPanelButton.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),\n      cleanIMEClipboardButton.leadingAnchor.constraint(\n        equalTo: cleanIMEPanelButton.trailingAnchor),\n      cleanIMEClipboardButton.widthAnchor.constraint(equalToConstant: 44),\n      cleanIMEClipboardButton.topAnchor.constraint(equalTo: commonFunctionBar.topAnchor),\n      cleanIMEClipboardButton.bottomAnchor.constraint(equalTo: commonFunctionBar.bottomAnchor),\n    ])"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "    cleanIMEPanelButton.tintColor = style.toolbarButtonFrontColor\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor",
+    "new": "    cleanIMEPanelButton.tintColor = style.toolbarButtonFrontColor\n    cleanIMEPanelButton.backgroundColor = style.toolbarButtonBackgroundColor\n    cleanIMEClipboardButton.tintColor = style.toolbarButtonFrontColor\n    cleanIMEClipboardButton.backgroundColor = style.toolbarButtonBackgroundColor"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+    "old": "  @objc func dismissKeyboardTouchDownAction() {",
+    "new": "  @objc func cleanIMEClipboardTouchDownAction() {\n    cleanIMEClipboardButton.backgroundColor = style.toolbarButtonPressedBackgroundColor\n  }\n\n  @objc func cleanIMEClipboardTouchUpAction() {\n    cleanIMEClipboardButton.backgroundColor = style.toolbarButtonBackgroundColor\n    NotificationCenter.default.post(\n      name: .cleanIMEPanelToggle, object: nil, userInfo: [\"page\": 0])\n  }\n\n  @objc func dismissKeyboardTouchDownAction() {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "    // 清风输入法第二版：面板置于最上层（显示时还会 bringSubviewToFront 兜底）\n    addSubview(cleanIMEPanelView)",
+    "new": "    // 清风输入法第二版：面板置于最上层（显示时还会 bringSubviewToFront 兜底）\n    addSubview(cleanIMEPanelView)\n    // 清风输入法：顶部边缘拖拽拉伸键盘高矮\n    addSubview(cleanIMEDragHandle)"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  /// 主键盘\n  private lazy var primaryKeyboardView: UIView = {",
+    "new": "  // 清风输入法：键盘高度拖拽手柄（顶部边缘，仿微信输入法手动拉伸）\n  private lazy var cleanIMEDragHandle: CleanIMEDragHandleView = {\n    let view = CleanIMEDragHandleView()\n    view.translatesAutoresizingMaskIntoConstraints = false\n    return view\n  }()\n\n  /// 主键盘\n  private lazy var primaryKeyboardView: UIView = {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "      cleanIMEPanelView.trailingAnchor.constraint(equalTo: trailingAnchor),\n    ])",
+    "new": "      cleanIMEPanelView.trailingAnchor.constraint(equalTo: trailingAnchor),\n      cleanIMEDragHandle.topAnchor.constraint(equalTo: topAnchor),\n      cleanIMEDragHandle.leadingAnchor.constraint(equalTo: leadingAnchor),\n      cleanIMEDragHandle.trailingAnchor.constraint(equalTo: trailingAnchor),\n      cleanIMEDragHandle.heightAnchor.constraint(equalToConstant: 14),\n    ])"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "      .sink { [weak self] _ in\n        guard let self = self else { return }\n        cleanIMEPanelView.isHidden.toggle()\n        if !cleanIMEPanelView.isHidden {\n          bringSubviewToFront(cleanIMEPanelView)\n          cleanIMEPanelView.reload()\n        }\n      }",
+    "new": "      .sink { [weak self] notification in\n        guard let self = self else { return }\n        if let page = notification.userInfo?[\"page\"] as? Int {\n          // 剪贴板入口：直接打开指定页（已打开则切页，不关闭）\n          cleanIMEPanelView.isHidden = false\n          bringSubviewToFront(cleanIMEPanelView)\n          cleanIMEPanelView.openPage(page)\n          bringSubviewToFront(cleanIMEDragHandle)\n          return\n        }\n        cleanIMEPanelView.isHidden.toggle()\n        if !cleanIMEPanelView.isHidden {\n          bringSubviewToFront(cleanIMEPanelView)\n          cleanIMEPanelView.reload()\n          bringSubviewToFront(cleanIMEDragHandle)\n        }\n      }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "    CleanIMEAudioEngine.install()\n    ClipboardCapture.shared.start(hasFullAccess: hasFullAccess)",
+    "new": "    CleanIMEAudioEngine.install()\n    CleanIMEHapticEngine.install()\n    ClipboardCapture.shared.start(hasFullAccess: hasFullAccess)"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "        textDocumentProxy.insertText(text)\n      }\n      .store(in: &cancellables)\n  }",
+    "new": "        textDocumentProxy.insertText(text)\n      }\n      .store(in: &cancellables)\n    // 清风输入法：布局切换即时生效并同步 Rime 方案（九键=t9，26键=wanxiang）\n    NotificationCenter.default.publisher(for: .cleanIMELayoutChanged)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] notification in\n        guard let self = self,\n              let layout = notification.userInfo?[\"layout\"] as? String else { return }\n        rimeContext.reset()\n        if layout == \"chineseNineGrid\" {\n          keyboardContext.setKeyboardType(.chineseNineGrid)\n        } else {\n          keyboardContext.setKeyboardType(.chinese(.lowercased))\n        }\n        rimeContext.setupRimeInputSchema()\n      }\n      .store(in: &cancellables)\n    // 清风输入法：拖拽拉伸/大小选择后重建键盘视图使行高生效\n    NotificationCenter.default.publisher(for: .cleanIMEKeyboardResize)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] _ in\n        guard let self = self else { return }\n        view.subviews.forEach { $0.removeFromSuperview() }\n        viewWillSetupKeyboard()\n      }\n      .store(in: &cancellables)\n  }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "      guard await !rimeContext.isRunning else { return }",
+    "new": "      if await rimeContext.isRunning {\n        // 清风输入法：引擎常驻时每次唤起同步方案与当前布局（九键=t9）\n        await rimeContext.setupRimeInputSchema()\n        return\n      }"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/RimeContext/RimeContext.swift",
+    "old": "  /// 设置用户输入方案\n  func setupRimeInputSchema() {\n    let schema: RimeSchema\n    if let currentSchema = currentSchema {\n      schema = currentSchema\n    } else {",
+    "new": "  /// 设置用户输入方案\n  func setupRimeInputSchema() {\n    // 清风输入法：方案必须与键盘布局绑定——九宫格用 t9 方案（数字编码），\n    // 26键用默认万象。只换布局不换方案时九键数字不被引擎接受、直接上屏。\n    let layout = UserDefaults.standard.string(forKey: \"cleanIME.keyboardLayout\")\n    let desiredSchemaId = layout == \"chineseNineGrid\"\n      ? \"t9\" : HamsterConstants.defaultRimeSchemaId\n    if currentSchema?.schemaId != desiredSchemaId {\n      let available = Rime.shared.getAvailableRimeSchemas()\n      if let desired = available.first(where: { $0.schemaId == desiredSchemaId }) {\n        if !selectSchemas.contains(desired) {\n          selectSchemas.append(desired)\n        }\n        currentSchema = desired\n        let handle = Rime.shared.setSchema(desired.schemaId)\n        Logger.statistics.info(\"layout schema sync: \\(desired.schemaName), handle = \\(handle)\")\n        return\n      }\n    }\n    let schema: RimeSchema\n    if let currentSchema = currentSchema {\n      schema = currentSchema\n    } else {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  // 清风输入法：键盘高度拖拽手柄（顶部边缘，仿微信输入法手动拉伸）",
+    "new": "  // 清风输入法：图案皮肤背景图（置于键盘下层，低透明度底纹）\n  private lazy var cleanIMEBackgroundView: UIImageView = {\n    let view = UIImageView()\n    view.translatesAutoresizingMaskIntoConstraints = false\n    view.contentMode = .scaleAspectFill\n    view.clipsToBounds = true\n    view.alpha = 0.85\n    view.isUserInteractionEnabled = false\n    return view\n  }()\n\n  func cleanIMERefreshBackground() {\n    let skin = UserDefaults.standard.string(forKey: \"cleanIME.skinName\") ?? \"system\"\n    guard skin.hasPrefix(\"pattern_\") else {\n      cleanIMEBackgroundView.image = nil\n      cleanIMEBackgroundView.isHidden = true\n      return\n    }\n    let name = skin\n    let url = Bundle.module.url(forResource: name, withExtension: \"jpg\", subdirectory: \"CleanIMESkins\")\n      ?? Bundle.module.url(forResource: name, withExtension: \"jpg\")\n    if let url, let image = UIImage(contentsOfFile: url.path) {\n      cleanIMEBackgroundView.image = image\n      cleanIMEBackgroundView.isHidden = false\n    } else {\n      cleanIMEBackgroundView.isHidden = true\n    }\n  }\n\n  // 清风输入法：键盘高度拖拽手柄（顶部边缘，仿微信输入法手动拉伸）"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "  override func constructViewHierarchy() {\n    if keyboardContext.enableToolbar {",
+    "new": "  override func constructViewHierarchy() {\n    // 清风输入法：图案皮肤背景置于最下层\n    addSubview(cleanIMEBackgroundView)\n    cleanIMERefreshBackground()\n    if keyboardContext.enableToolbar {"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "      cleanIMEDragHandle.topAnchor.constraint(equalTo: topAnchor),",
+    "new": "      cleanIMEBackgroundView.topAnchor.constraint(equalTo: topAnchor),\n      cleanIMEBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),\n      cleanIMEBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),\n      cleanIMEBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),\n      cleanIMEDragHandle.topAnchor.constraint(equalTo: topAnchor),"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "    // 清风输入法第二版：开始组字（userInputKey 非空）时自动隐藏面板",
+    "new": "    // 清风输入法：皮肤切换刷新图案背景\n    NotificationCenter.default.publisher(for: .cleanIMESkinChanged)\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] _ in self?.cleanIMERefreshBackground() }\n      .store(in: &subscriptions)\n\n    // 清风输入法第二版：开始组字（userInputKey 非空）时自动隐藏面板"
+  }
 ]

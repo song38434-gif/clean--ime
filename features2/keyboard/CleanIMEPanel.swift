@@ -29,6 +29,13 @@ extension Notification.Name {
   /// 面板点选上屏：userInfo["text"] 为要上屏的文字
   /// （KeyboardInputViewController 监听，清组字后 insertText）。
   static let cleanIMEInsertText = Notification.Name("cleanIME.insertText")
+  /// 布局切换：userInfo["layout"] 为 chinese / chineseNineGrid
+  /// （KeyboardInputViewController 监听，即时换键盘类型并同步 Rime 方案）。
+  static let cleanIMELayoutChanged = Notification.Name("cleanIME.layoutChanged")
+  /// 拖拽拉伸键盘高度结束/节流触发（Controller 监听，重建键盘视图生效）。
+  static let cleanIMEKeyboardResize = Notification.Name("cleanIME.keyboardResize")
+  /// 皮肤切换（图案皮肤背景图刷新，KeyboardRootView 监听）。
+  static let cleanIMESkinChanged = Notification.Name("cleanIME.skinChanged")
 }
 
 // MARK: - 设置（扩展沙盒 UserDefaults.standard，与主 App 不互通）
@@ -45,6 +52,8 @@ enum CleanIMESettings {
     static let keyboardLayout = "cleanIME.keyboardLayout"
     static let keyboardSizeScale = "cleanIME.keyboardSizeScale"
     static let lastPasteboardChangeCount = "cleanIME.lastPasteboardChangeCount"
+    static let hapticEnabled = "cleanIME.hapticEnabled"
+    static let hapticIntensity = "cleanIME.hapticIntensity"
   }
 
   /// 剪贴板记录开关，默认开。
@@ -103,6 +112,21 @@ enum CleanIMESettings {
       return value > 0 ? value : 1.0
     }
     set { defaults.set(newValue, forKey: Key.keyboardSizeScale) }
+  }
+
+  /// 按键震动开关，默认开。
+  static var hapticEnabled: Bool {
+    get { defaults.object(forKey: Key.hapticEnabled) as? Bool ?? true }
+    set { defaults.set(newValue, forKey: Key.hapticEnabled) }
+  }
+
+  /// 震动强度 0...4（弱到强），默认 2。
+  static var hapticIntensity: Int {
+    get {
+      let value = defaults.object(forKey: Key.hapticIntensity) as? Int ?? 2
+      return min(max(value, 0), 4)
+    }
+    set { defaults.set(min(max(newValue, 0), 4), forKey: Key.hapticIntensity) }
   }
 
   /// 上次已记录的剪贴板 changeCount，避免键盘每次唤起重复补记同一条。
@@ -412,6 +436,23 @@ let cleanIMESkins: [CleanIMESkin] = [
   CleanIMESkin(id: "clean_green", name: "护眼绿"),
   CleanIMESkin(id: "clean_pink", name: "少女粉"),
   CleanIMESkin(id: "clean_mono", name: "极简黑白"),
+  // 图案皮肤（程序生成背景图，低对比底纹不影响按键辨识）
+  CleanIMESkin(id: "pattern_shanshui", name: "图案・山水国风"),
+  CleanIMESkin(id: "pattern_xingkong", name: "图案・星空"),
+  CleanIMESkin(id: "pattern_yinghua", name: "图案・樱花"),
+  CleanIMESkin(id: "pattern_tanqianwei", name: "图案・碳纤维"),
+  CleanIMESkin(id: "pattern_jiguang", name: "图案・极光"),
+  CleanIMESkin(id: "pattern_maomi", name: "图案・猫咪"),
+]
+
+/// 图案皮肤对应的按键配色方案（背景图 + 协调配色）。
+let cleanIMEPatternSkinSchema: [String: String] = [
+  "pattern_shanshui": "clean_green",
+  "pattern_xingkong": "clean_dark",
+  "pattern_yinghua": "clean_pink",
+  "pattern_tanqianwei": "clean_dark",
+  "pattern_jiguang": "clean_dark",
+  "pattern_maomi": "clean_light",
 ]
 
 // MARK: - 按键音效引擎
@@ -514,6 +555,110 @@ final class CleanIMEAudioEngine: AudioFeedbackEngine {
   }
 }
 
+// MARK: - 按键震动引擎
+
+/// 替换 HapticFeedback.engine：按面板设置决定开关与强度，
+/// 不依赖主 App 配置（无 App Group 时主 App 震动设置键盘读不到）。
+final class CleanIMEHapticEngine: HapticFeedbackEngine {
+  static let shared = CleanIMEHapticEngine()
+  private var generators: [Int: UIImpactFeedbackGenerator] = [:]
+  private init() {}
+
+  static func install() {
+    HapticFeedback.engine = shared
+  }
+
+  private func style(for intensity: Int) -> UIImpactFeedbackGenerator.FeedbackStyle {
+    switch intensity {
+    case 0: return .soft
+    case 1: return .light
+    case 3: return .rigid
+    case 4: return .heavy
+    default: return .medium
+    }
+  }
+
+  func prepare(_ feedback: HapticFeedback) {
+    guard CleanIMESettings.hapticEnabled, feedback != .none else { return }
+    generator().prepare()
+  }
+
+  func trigger(_ feedback: HapticFeedback) {
+    guard CleanIMESettings.hapticEnabled, feedback != .none else { return }
+    generator().impactOccurred()
+  }
+
+  private func generator() -> UIImpactFeedbackGenerator {
+    let intensity = CleanIMESettings.hapticIntensity
+    if let existing = generators[intensity] { return existing }
+    let created = UIImpactFeedbackGenerator(style: style(for: intensity))
+    generators[intensity] = created
+    return created
+  }
+
+  /// 面板调整震动时试震一下。
+  func preview() {
+    guard CleanIMESettings.hapticEnabled else { return }
+    generator().impactOccurred()
+  }
+}
+
+// MARK: - 键盘高度拖拽拉伸手柄
+
+/// 键盘顶部边缘拖拽条（仿微信输入法）：上下拖动手动拉伸键盘高矮。
+/// 拖动中节流发 cleanIMEKeyboardResize 实时重建，松手保存倍率。
+final class CleanIMEDragHandleView: UIView {
+  private var startScale: Double = 1
+  private var lastNotifiedScale: Double = 1
+  private let indicator = UIView()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    indicator.backgroundColor = UIColor.label.withAlphaComponent(0.25)
+    indicator.layer.cornerRadius = 2
+    indicator.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(indicator)
+    NSLayoutConstraint.activate([
+      indicator.centerXAnchor.constraint(equalTo: centerXAnchor),
+      indicator.centerYAnchor.constraint(equalTo: centerYAnchor),
+      indicator.widthAnchor.constraint(equalToConstant: 36),
+      indicator.heightAnchor.constraint(equalToConstant: 4),
+    ])
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+    addGestureRecognizer(pan)
+    isUserInteractionEnabled = true
+    accessibilityLabel = "拖动调整键盘高度"
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+    switch gesture.state {
+    case .began:
+      startScale = CleanIMESettings.keyboardSizeScale
+      lastNotifiedScale = startScale
+      indicator.backgroundColor = UIColor.label.withAlphaComponent(0.5)
+    case .changed:
+      // 上拖变高、下拖变矮；约 200pt 对应 1.0 倍率
+      let delta = -Double(gesture.translation(in: self).y) / 200.0
+      let scale = min(max(startScale + delta, 0.7), 1.5)
+      CleanIMESettings.keyboardSizeScale = scale
+      if abs(scale - lastNotifiedScale) >= 0.04 {
+        lastNotifiedScale = scale
+        NotificationCenter.default.post(name: .cleanIMEKeyboardResize, object: nil)
+      }
+    case .ended, .cancelled, .failed:
+      indicator.backgroundColor = UIColor.label.withAlphaComponent(0.25)
+      NotificationCenter.default.post(name: .cleanIMEKeyboardResize, object: nil)
+    default:
+      break
+    }
+  }
+}
+
 // MARK: - 皮肤应用（改扩展沙盒 hamster.yaml 三行）
 
 enum CleanIMESkinApplier {
@@ -531,7 +676,7 @@ enum CleanIMESkinApplier {
       return false
     }
     let isSystem = skinID == "system"
-    let schema = isSystem ? "" : skinID
+    let schema = isSystem ? "" : (cleanIMEPatternSkinSchema[skinID] ?? skinID)
     guard replaceFirst(in: &text, key: "enableColorSchema",
                        value: isSystem ? "false" : "true"),
           replaceFirst(in: &text, key: "useColorSchemaForLight",
@@ -543,6 +688,7 @@ enum CleanIMESkinApplier {
     do {
       try text.write(to: url, atomically: true, encoding: .utf8)
       CleanIMESettings.skinName = skinID
+      NotificationCenter.default.post(name: .cleanIMESkinChanged, object: nil)
       return true
     } catch {
       return false
@@ -568,7 +714,8 @@ enum CleanIMESkinApplier {
 
 /// 无 App Group 时主 App 里的布局设置写在主 App 沙盒，键盘扩展读不到，
 /// 故布局切换放键盘面板内：改扩展沙盒 hamster.yaml 的 useKeyboardType，
-/// 键盘下次唤起重新读配置生效。九宫格用同一 wanxiang 方案 + t9 映射。
+/// 并发通知即时切换。注意九宫格必须同步切 Rime 方案到 t9（26键为
+/// wanxiang），只换布局不换方案时数字键不被引擎接受、直接上屏数字。
 enum CleanIMELayoutApplier {
   static let layouts: [(id: String, name: String)] = [
     ("chinese", "26键全键盘"),
@@ -596,6 +743,8 @@ enum CleanIMELayoutApplier {
     do {
       try text.write(to: url, atomically: true, encoding: .utf8)
       CleanIMESettings.keyboardLayout = layoutID
+      NotificationCenter.default.post(
+        name: .cleanIMELayoutChanged, object: nil, userInfo: ["layout": layoutID])
       return true
     } catch {
       return false
@@ -650,7 +799,7 @@ final class CleanIMEPanelView: UIView {
   private let layoutTable = CleanIMEPanelView.makeTable()
   private let layoutHintLabel: UILabel = {
     let label = UILabel()
-    label.text = "选择后收起键盘重新唤起生效"
+    label.text = "布局即时切换；键盘高矮可拖顶部边缘手动拉伸"
     label.font = .systemFont(ofSize: 13)
     label.textColor = .secondaryLabel
     label.textAlignment = .center
@@ -673,6 +822,14 @@ final class CleanIMEPanelView: UIView {
   // 音效页
   private let soundsTable = CleanIMEPanelView.makeTable()
   private let soundSwitch = UISwitch()
+  private let hapticSwitch = UISwitch()
+  private let hapticSlider: UISlider = {
+    let slider = UISlider()
+    slider.minimumValue = 0
+    slider.maximumValue = 4
+    slider.translatesAutoresizingMaskIntoConstraints = false
+    return slider
+  }()
   private let volumeSlider: UISlider = {
     let slider = UISlider()
     slider.minimumValue = 0
@@ -783,11 +940,17 @@ final class CleanIMEPanelView: UIView {
     let soundsPage = UIView()
     let soundTitle = makeLabel("按键音效")
     let volumeTitle = makeLabel("音量")
-    [soundTitle, soundSwitch, volumeTitle, volumeSlider, soundsTable]
+    let hapticTitle = makeLabel("按键震动")
+    let hapticIntensityTitle = makeLabel("震动强度")
+    [soundTitle, soundSwitch, volumeTitle, volumeSlider,
+     hapticTitle, hapticSwitch, hapticIntensityTitle, hapticSlider, soundsTable]
       .forEach { soundsPage.addSubview($0) }
     soundTitle.translatesAutoresizingMaskIntoConstraints = false
     soundSwitch.translatesAutoresizingMaskIntoConstraints = false
     volumeTitle.translatesAutoresizingMaskIntoConstraints = false
+    hapticTitle.translatesAutoresizingMaskIntoConstraints = false
+    hapticSwitch.translatesAutoresizingMaskIntoConstraints = false
+    hapticIntensityTitle.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       soundTitle.leadingAnchor.constraint(equalTo: soundsPage.leadingAnchor, constant: 16),
       soundTitle.centerYAnchor.constraint(equalTo: soundSwitch.centerYAnchor),
@@ -798,7 +961,16 @@ final class CleanIMEPanelView: UIView {
       volumeSlider.leadingAnchor.constraint(equalTo: volumeTitle.trailingAnchor, constant: 8),
       volumeSlider.trailingAnchor.constraint(equalTo: soundsPage.trailingAnchor, constant: -16),
       volumeSlider.topAnchor.constraint(equalTo: soundSwitch.bottomAnchor, constant: 8),
-      soundsTable.topAnchor.constraint(equalTo: volumeSlider.bottomAnchor, constant: 8),
+      hapticTitle.leadingAnchor.constraint(equalTo: soundsPage.leadingAnchor, constant: 16),
+      hapticTitle.centerYAnchor.constraint(equalTo: hapticSwitch.centerYAnchor),
+      hapticSwitch.leadingAnchor.constraint(equalTo: hapticTitle.trailingAnchor, constant: 8),
+      hapticSwitch.topAnchor.constraint(equalTo: volumeSlider.bottomAnchor, constant: 8),
+      hapticIntensityTitle.leadingAnchor.constraint(equalTo: soundsPage.leadingAnchor, constant: 16),
+      hapticIntensityTitle.centerYAnchor.constraint(equalTo: hapticSlider.centerYAnchor),
+      hapticSlider.leadingAnchor.constraint(equalTo: hapticIntensityTitle.trailingAnchor, constant: 8),
+      hapticSlider.trailingAnchor.constraint(equalTo: soundsPage.trailingAnchor, constant: -16),
+      hapticSlider.topAnchor.constraint(equalTo: hapticSwitch.bottomAnchor, constant: 8),
+      soundsTable.topAnchor.constraint(equalTo: hapticSlider.bottomAnchor, constant: 8),
       soundsTable.leadingAnchor.constraint(equalTo: soundsPage.leadingAnchor),
       soundsTable.trailingAnchor.constraint(equalTo: soundsPage.trailingAnchor),
       soundsTable.bottomAnchor.constraint(equalTo: soundsPage.bottomAnchor),
@@ -836,6 +1008,8 @@ final class CleanIMEPanelView: UIView {
     phraseAddButton.addTarget(self, action: #selector(addPhraseTapped), for: .touchUpInside)
     phraseTextField.delegate = self
     soundSwitch.addTarget(self, action: #selector(soundSwitchChanged), for: .valueChanged)
+    hapticSwitch.addTarget(self, action: #selector(hapticSwitchChanged), for: .valueChanged)
+    hapticSlider.addTarget(self, action: #selector(hapticIntensityChanged), for: .valueChanged)
     volumeSlider.addTarget(self, action: #selector(volumeChanged), for: .valueChanged)
     for table in [clipboardTable, phrasesTable, layoutTable, skinsTable, soundsTable] {
       table.dataSource = self
@@ -851,6 +1025,14 @@ final class CleanIMEPanelView: UIView {
     return label
   }
 
+  /// 打开指定页（0剪贴板 1短语 2布局 3皮肤 4音效震动），工具栏入口用。
+  func openPage(_ index: Int) {
+    guard let page = Page(rawValue: index) else { return }
+    segmentedControl.selectedSegmentIndex = index
+    showPage(page)
+    reload()
+  }
+
   private func showPage(_ page: Page) {
     for (index, container) in pageContainers.enumerated() {
       container.isHidden = index != page.rawValue
@@ -864,6 +1046,8 @@ final class CleanIMEPanelView: UIView {
     clipboardSwitch.isOn = CleanIMESettings.clipboardEnabled
     soundSwitch.isOn = CleanIMESettings.soundEnabled
     volumeSlider.value = CleanIMESettings.soundVolume
+    hapticSwitch.isOn = CleanIMESettings.hapticEnabled
+    hapticSlider.value = Float(CleanIMESettings.hapticIntensity)
     clipboardTable.reloadData()
     phrasesTable.reloadData()
     layoutTable.reloadData()
@@ -925,6 +1109,16 @@ final class CleanIMEPanelView: UIView {
     if soundSwitch.isOn {
       CleanIMEAudioEngine.shared.preview(packID: CleanIMESettings.soundPack)
     }
+  }
+
+  @objc private func hapticSwitchChanged() {
+    CleanIMESettings.hapticEnabled = hapticSwitch.isOn
+    CleanIMEHapticEngine.shared.preview()
+  }
+
+  @objc private func hapticIntensityChanged() {
+    CleanIMESettings.hapticIntensity = Int(hapticSlider.value.rounded())
+    CleanIMEHapticEngine.shared.preview()
   }
 
   @objc private func volumeChanged() {
@@ -1025,14 +1219,15 @@ extension CleanIMEPanelView: UITableViewDataSource, UITableViewDelegate {
       if indexPath.section == 0 {
         let layout = CleanIMELayoutApplier.layouts[indexPath.row]
         if CleanIMELayoutApplier.apply(layoutID: layout.id) {
-          layoutHintLabel.text = "已选择「\(layout.name)」，收起键盘重新唤起生效"
+          layoutHintLabel.text = "已切换「\(layout.name)」，点工具栏齿轮关闭面板即可打字"
         } else {
           layoutHintLabel.text = "布局写入失败，请重试"
         }
       } else {
         let size = CleanIMELayoutApplier.sizes[indexPath.row]
         CleanIMESettings.keyboardSizeScale = size.scale
-        layoutHintLabel.text = "键盘大小「\(size.name)」，收起键盘重新唤起生效"
+        NotificationCenter.default.post(name: .cleanIMEKeyboardResize, object: nil)
+        layoutHintLabel.text = "键盘大小「\(size.name)」；也可拖键盘顶部边缘手动拉伸"
       }
       layoutTable.reloadData()
     case skinsTable:

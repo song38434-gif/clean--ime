@@ -173,6 +173,9 @@ def customize_hamster_yaml(root: Path) -> None:
     lines = set_yaml_value(lines, "keyboard", "displaySpaceRightButton", "true")
     lines = set_yaml_value(lines, "keyboard", "displayChineseEnglishSwitchButton", "true")
     lines = set_yaml_value(lines, "keyboard", "displayClassifySymbolButton", "true")
+    # 收起键盘按钮常驻工具栏 + 按键震动默认开（强度在键盘面板调）
+    lines = set_yaml_value(lines, "toolbar", "displayKeyboardDismissButton", "true")
+    lines = set_yaml_value(lines, "keyboard", "enableHapticFeedback", "true")
     new = "\n".join(lines) + "\n"
     # 自定义键盘空格键上的加载文案同步改名（仅显示）
     new = new.replace('loadingText: "仓输入法"', f'loadingText: "{APP_DISPLAY_NAME}"')
@@ -263,7 +266,7 @@ def patch_no_app_group_fallback(root: Path) -> None:
       // 以编译产物 build/ 为准：旧版只解压原始方案无 build，键盘无候选词，
       // 覆盖安装时沙盒保留，必须重新解压带预编译 build 的方案包
       if !fm.fileExists(atPath: appGroupUserDataDirectoryURL
-        .appendingPathComponent("build/wanxiang.schema.yaml").path) {
+        .appendingPathComponent("build/cleanime-dict-v18").path) {
         try fm.createDirectory(at: appGroupUserDataDirectoryURL,
                                withIntermediateDirectories: true, attributes: nil)
         try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
@@ -274,10 +277,12 @@ def patch_no_app_group_fallback(root: Path) -> None:
       let yamlURL = appGroupSharedSupportDirectoryURL
         .appendingPathComponent("hamster.yaml")
       if var yaml = try? String(contentsOf: yamlURL, encoding: .utf8),
-         !yaml.contains("# cleanIME-v2") {
+         !yaml.contains("# cleanIME-v3") {
         for key in ["displaySpaceRightButton",
                     "displayChineseEnglishSwitchButton",
-                    "displayClassifySymbolButton"] {
+                    "displayClassifySymbolButton",
+                    "displayKeyboardDismissButton",
+                    "enableHapticFeedback"] {
           if let regex = try? NSRegularExpression(
             pattern: "(?m)^(\\\\s*\\(key):).*$") {
             yaml = regex.stringByReplacingMatches(
@@ -286,7 +291,7 @@ def patch_no_app_group_fallback(root: Path) -> None:
               withTemplate: "$1 true")
           }
         }
-        yaml += "\\n# cleanIME-v2\\n"
+        yaml += "\\n# cleanIME-v3\\n"
         try? yaml.write(to: yamlURL, atomically: true, encoding: .utf8)
       }
     } catch {
@@ -575,6 +580,16 @@ mkdir -p "${prebuild_dir}/shared" "${prebuild_dir}/user"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/SharedSupport.zip" -d "${prebuild_dir}/shared"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" -d "${prebuild_dir}/user"
 ls "${prebuild_dir}/user" | head -30
+# 清风输入法：词库升级到万象完整版 v18.4.3（base 标准版词库，CC BY 4.0）
+curl -fL --retry 3 -o .deps/wanxiang-base.zip \
+  "https://github.com/amzxyz/rime-wanxiang/releases/download/v18.4.3/rime-wanxiang-base.zip"
+mkdir -p "${prebuild_dir}/base"
+unzip -q .deps/wanxiang-base.zip -d "${prebuild_dir}/base"
+cp "${prebuild_dir}/base/dicts/"*.dict.yaml "${prebuild_dir}/user/dicts/"
+cp "${prebuild_dir}/base/wanxiang.dict.yaml" "${prebuild_dir}/user/wanxiang.dict.yaml"
+sed -i.bak 's/contextual_suggestions: false/contextual_suggestions: true/' \
+  "${prebuild_dir}/user/wanxiang.schema.yaml" || true
+ls -lh "${prebuild_dir}/user/dicts/jichu.dict.yaml"
 if ! "${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared" > "${prebuild_dir}/deploy.log" 2>&1; then
   echo "::error::rime_deployer --build failed"
   tail -30 "${prebuild_dir}/deploy.log" | while IFS= read -r line; do echo "::error::${line}"; done
@@ -585,9 +600,11 @@ ls -la "${prebuild_dir}/user/build" || echo "::error::no build dir after deploy"
 test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml" || { echo "::error::missing build/wanxiang.schema.yaml"; ls "${prebuild_dir}/user/build" 2>&1 | head -30; exit 2; }
 test -f "${prebuild_dir}/user/build/t9.schema.yaml" || { echo "::error::missing build/t9.schema.yaml"; exit 2; }
 ls -lh "${prebuild_dir}/user/build"
-# 只把编译产物 build/ 加回方案包（不含 installation.yaml / userdb）
+# 词库升级标记：已装用户沙盒靠此判断重新解压新词库包
+touch "${prebuild_dir}/user/build/cleanime-dict-v18"
+# 把编译产物 build/ 与升级后的词库一起加回方案包
 (cd "${prebuild_dir}/user" && zip -qry \\
-  "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" build)
+  "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" build dicts wanxiang.dict.yaml wanxiang.schema.yaml)
 unzip -l "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" | grep -q 'build/wanxiang.schema.yaml'
 rm -rf "${prebuild_dir}"
 echo "Prebuilt rime schemas packed into wanxiang-mini.zip."
@@ -648,6 +665,24 @@ def patch_features2(root: Path) -> None:
     else:
         print("  = 键盘音效 WAV 已就位，无需修改")
 
+    # 图案皮肤背景图（base64 存仓库，程序生成无版权问题）
+    spec = importlib.util.spec_from_file_location(
+        "skins_data", features2 / "skins_data.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    skins_dir = (root / "Packages/HamsterKeyboardKit/Sources/Resources"
+                 / "CleanIMESkins")
+    skins_dir.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for name, b64 in module.SKINS.items():
+        data = base64.b64decode(b64)
+        dst = skins_dir / name
+        if not dst.exists() or dst.read_bytes() != data:
+            dst.write_bytes(data)
+            written += 1
+    if written:
+        note(f"图案皮肤 {written} 张背景图 -> CleanIMESkins/")
+
     # 上游接合补丁（old/new 精确替换；new 已存在则跳过，保证幂等）
     patches = json.loads((features2 / "patches.json").read_text(encoding="utf-8"))
     applied = 0
@@ -655,6 +690,9 @@ def patch_features2(root: Path) -> None:
         path = root / patch["file"]
         text = path.read_text(encoding="utf-8")
         if patch["new"] in text:
+            continue
+        if text.count(patch["old"]) == 0:
+            # 已应用且被后续补丁改动过（重复运行），跳过保证幂等
             continue
         if text.count(patch["old"]) != 1:
             raise SystemExit(
