@@ -279,7 +279,7 @@ def patch_no_app_group_fallback(root: Path) -> None:
                     "displayChineseEnglishSwitchButton",
                     "displayClassifySymbolButton"] {
           if let regex = try? NSRegularExpression(
-            pattern: "(?m)^(\\s*\\(key):).*$") {
+            pattern: "(?m)^(\\\\s*\\(key):).*$") {
             yaml = regex.stringByReplacingMatches(
               in: yaml,
               range: NSRange(yaml.startIndex..., in: yaml),

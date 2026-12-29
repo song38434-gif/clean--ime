@@ -1,0 +1,65 @@
+# 清风输入法：Codemagic 构建未签名 IPA（与 GitHub Actions 双轨，步骤一致）
+# 免费个人额度 250 分钟/月、1 并发。mac_mini_m2 为 Apple Silicon，
+# xcodebuild 交叉编译 arm64 无问题，编译通常比 Intel runner 快。
+workflows:
+  qingfeng-unsigned-ipa:
+    name: QingFeng Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      vars:
+        UPSTREAM_REPO: https://github.com/imfuxiao/Hamster.git
+        UPSTREAM_COMMIT: 6fdc80b2bec64dd2f15d29f60e44c78f2b27b571
+        IPA_NAME: QingFeng-unsigned.ipa
+    scripts:
+      - name: Clone upstream Hamster (pinned commit)
+        script: |
+          set -euo pipefail
+          git clone "$UPSTREAM_REPO" upstream
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+          test "$(git -C upstream rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+      - name: Customize (清风输入法)
+        script: |
+          set -euo pipefail
+          python3 scripts/customize.py upstream
+          python3 scripts/customize.py upstream
+      - name: Build input schemas (make schema, 预编译词库)
+        script: |
+          set -euo pipefail
+          cd upstream && make schema
+      - name: Archive (unsigned)
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild archive \
+            -project upstream/Hamster.xcodeproj \
+            -scheme Hamster \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release \
+            -archivePath "$CM_BUILD_DIR/Hamster.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+      - name: Verify and package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP_PATH="$(find "$CM_BUILD_DIR/Hamster.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/HamsterKeyboard.appex"
+          APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")"
+          EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/PlugIns/HamsterKeyboard.appex/Info.plist")"
+          case "$EXT_ID" in
+            "$APP_ID".*) echo "bundle id 前缀 OK: $APP_ID / $EXT_ID" ;;
+            *) echo "扩展 bundle id 不是主包子级"; exit 1 ;;
+          esac
+          rm -rf Payload "$IPA_NAME"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$IPA_NAME" Payload
+          rm -rf Payload
+          unzip -l "$IPA_NAME" | grep -q 'PlugIns/HamsterKeyboard.appex/'
+          shasum -a 256 "$IPA_NAME" | tee "$IPA_NAME.sha256"
+          ls -lh "$IPA_NAME"
+    artifacts:
+      - QingFeng-unsigned.ipa
+      - QingFeng-unsigned.ipa.sha256
