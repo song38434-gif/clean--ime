@@ -693,10 +693,17 @@ def patch_features2(root: Path) -> None:
             continue
         # 幂等：补丁已被后续补丁改动时 new 不再精确命中，
         # 凭 new 中首行清风标记判断已应用，避免重复定义（CI 会跑两次定制）
-        markers = [ln.strip() for ln in patch["new"].splitlines()
-                   if "清风输入法" in ln]
-        if markers and markers[0] in text:
-            continue
+        new_lines = patch["new"].splitlines()
+        marker_idx = next(
+            (i for i, ln in enumerate(new_lines) if "清风输入法" in ln), None)
+        if marker_idx is not None:
+            marker = new_lines[marker_idx].strip()
+            following = [ln.strip() for ln in new_lines[marker_idx + 1:]
+                         if ln.strip()]
+            # 标记 + 紧随其后的代码行都在，才算已应用
+            # （同文件多处补丁共用同一标记行时不能误跳）
+            if marker in text and (not following or following[0] in text):
+                continue
         if text.count(patch["old"]) == 0:
             # 已应用且被后续补丁改动过（重复运行），跳过保证幂等
             continue
