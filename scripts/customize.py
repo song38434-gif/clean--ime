@@ -664,7 +664,7 @@ python3 - "${prebuild_dir}/user" <<'PYEOF'
 import pathlib, re, sys
 for f in pathlib.Path(sys.argv[1]).glob("*.schema.yaml"):
     s = f.read_text(encoding="utf-8")
-    s2 = re.sub(r"(?m)^grammar:\n(?:[ \t]+.*\n)+", "", s)
+    s2 = re.sub(r"(?m)^grammar:\\n(?:[ \\t]+.*\\n)+", "", s)
     if s2 != s:
         f.write_text(s2, encoding="utf-8")
         print("stripped grammar:", f.name)
