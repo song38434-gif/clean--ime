@@ -735,6 +735,23 @@ def main(argv: list[str]) -> int:
     patch_keyboard_config_fallback(root)
     patch_features2(root)
     patch_prebuild_schemas(root)
+    # 诊断：CI 上 swiftc -parse 检查改动文件语法，报错以 annotation 暴露
+    import shutil
+    import subprocess
+    if shutil.which("swiftc"):
+        for rel in [
+            "Packages/HamsterKeyboardKit/Sources/View/CleanIME/CleanIMEPanel.swift",
+            "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+            "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
+            "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+            "Packages/HamsterKeyboardKit/Sources/RimeContext/RimeContext.swift",
+        ]:
+            result = subprocess.run(
+                ["swiftc", "-parse", str(root / rel)],
+                capture_output=True, text=True)
+            if result.returncode != 0:
+                for line in (result.stderr or result.stdout).splitlines()[:20]:
+                    print(f"::error::{rel}: {line}")
     print(f"完成（{len(changes)} 处修改）。bundle id 未改动，交自签工具处理。")
     return 0
 
