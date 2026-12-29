@@ -256,8 +256,10 @@ def patch_no_app_group_fallback(root: Path) -> None:
         try fm.unzipItem(at: sharedSrc, to: appGroupSharedSupportDirectoryURL,
                          pathEncoding: .utf8)
       }
+      // 以编译产物 build/ 为准：旧版只解压原始方案无 build，键盘无候选词，
+      // 覆盖安装时沙盒保留，必须重新解压带预编译 build 的方案包
       if !fm.fileExists(atPath: appGroupUserDataDirectoryURL
-        .appendingPathComponent("wanxiang.schema.yaml").path) {
+        .appendingPathComponent("build/wanxiang.schema.yaml").path) {
         try fm.createDirectory(at: appGroupUserDataDirectoryURL,
                                withIntermediateDirectories: true, attributes: nil)
         try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
@@ -338,7 +340,218 @@ def patch_no_app_group_fallback(root: Path) -> None:
     if old2 in text:
         text = text.replace(old2, new2)
         note("RimeContext.swift: 无共享配置自动选默认方案")
+    # 5. 扩展启动兜底部署：build 缺失（预编译包未生效等）时 maintenance 部署一次，
+    #    否则 librime 无编译词库，键盘打字无候选词
+    old3 = """    Rime.shared.start(Rime.createTraits(
+      sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
+      userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
+    ))"""
+    new3 = """    // 清风输入法：无编译产物时先部署（正常走 CI 预编译 build，此为兜底）
+    let qingfengBuildReady = FileManager.default.fileExists(
+      atPath: FileManager.appGroupUserDataDirectoryURL
+        .appendingPathComponent("build/wanxiang.schema.yaml").path)
+    Rime.shared.start(Rime.createTraits(
+      sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
+      userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
+    ), maintenance: !qingfengBuildReady, fullCheck: false)"""
+    if old3 in text:
+        text = text.replace(old3, new3)
+        note("RimeContext.swift: build 缺失时扩展启动兜底部署")
+    elif "qingfengBuildReady" in text:
+        print("  = RimeContext.swift: 已有兜底部署，无需修改")
     path.write_text(text, encoding="utf-8")
+
+
+SKIN_PRESETS_YAML = """
+    # 清风输入法皮肤预设（主 App 配色设置页一键切换；色值为 BGR 顺序）
+    - schemaName: clean_light
+      name: 清风・浅色清爽
+      author: CleanIME
+      back_color: 0xDBD5D1
+      button_back_color: 0xFFFFFF
+      button_pressed_back_color: 0xF6F4F3
+      button_front_color: 0x271811
+      button_pressed_front_color: 0x271811
+      button_swipe_front_color: 0xEB6325
+      corner_radius: 5
+      border_color: 0xF6F4F3
+      text_color: 0x271811
+      hilited_candidate_back_color: 0xF6F4F3
+      hilited_candidate_text_color: 0xEB6325
+      hilited_comment_text_color: 0xEB6325
+      hilited_candidate_label_color: 0xEB6325
+      candidate_text_color: 0x271811
+      comment_text_color: 0x271811
+      label_color: 0x271811
+    - schemaName: clean_dark
+      name: 清风・深色夜晚
+      author: CleanIME
+      back_color: 0x1E1C1C
+      button_back_color: 0x3C3A3A
+      button_pressed_back_color: 0x2E2C2C
+      button_front_color: 0xFBFAF9
+      button_pressed_front_color: 0xFBFAF9
+      button_swipe_front_color: 0xFF840A
+      corner_radius: 5
+      border_color: 0x2E2C2C
+      text_color: 0xFBFAF9
+      hilited_candidate_back_color: 0x2E2C2C
+      hilited_candidate_text_color: 0xFF840A
+      hilited_comment_text_color: 0xFF840A
+      hilited_candidate_label_color: 0xFF840A
+      candidate_text_color: 0xFBFAF9
+      comment_text_color: 0xFBFAF9
+      label_color: 0xFBFAF9
+    - schemaName: clean_green
+      name: 清风・护眼绿
+      author: CleanIME
+      back_color: 0xD8E8DC
+      button_back_color: 0xF1F8F4
+      button_pressed_back_color: 0xE4F2EA
+      button_front_color: 0x1F3524
+      button_pressed_front_color: 0x1F3524
+      button_swipe_front_color: 0x6C954C
+      corner_radius: 5
+      border_color: 0xE4F2EA
+      text_color: 0x1F3524
+      hilited_candidate_back_color: 0xE4F2EA
+      hilited_candidate_text_color: 0x6C954C
+      hilited_comment_text_color: 0x6C954C
+      hilited_candidate_label_color: 0x6C954C
+      candidate_text_color: 0x1F3524
+      comment_text_color: 0x1F3524
+      label_color: 0x1F3524
+    - schemaName: clean_pink
+      name: 清风・少女粉
+      author: CleanIME
+      back_color: 0xECE4FB
+      button_back_color: 0xFAF7FF
+      button_pressed_back_color: 0xF4EEFD
+      button_front_color: 0x33235B
+      button_pressed_front_color: 0x33235B
+      button_swipe_front_color: 0x9948EC
+      corner_radius: 5
+      border_color: 0xF4EEFD
+      text_color: 0x33235B
+      hilited_candidate_back_color: 0xF4EEFD
+      hilited_candidate_text_color: 0x9948EC
+      hilited_comment_text_color: 0x9948EC
+      hilited_candidate_label_color: 0x9948EC
+      candidate_text_color: 0x33235B
+      comment_text_color: 0x33235B
+      label_color: 0x33235B
+    - schemaName: clean_mono
+      name: 清风・极简黑白
+      author: CleanIME
+      back_color: 0xE5E5E5
+      button_back_color: 0xFFFFFF
+      button_pressed_back_color: 0xFFFFFF
+      button_front_color: 0x000000
+      button_pressed_front_color: 0x000000
+      button_swipe_front_color: 0x000000
+      corner_radius: 5
+      border_color: 0xE5E5E5
+      text_color: 0x000000
+      hilited_candidate_back_color: 0xFFFFFF
+      hilited_candidate_text_color: 0x000000
+      hilited_comment_text_color: 0x000000
+      hilited_candidate_label_color: 0x000000
+      candidate_text_color: 0x000000
+      comment_text_color: 0x000000
+      label_color: 0x000000
+"""
+
+
+def patch_skin_presets(root: Path) -> None:
+    """6 套皮肤预设注入 hamster.yaml colorSchemas（跟随系统=关闭配色方案，
+    其余 5 套在此；主 App 现有配色设置页即可一键切换）。"""
+    path = root / "Resources" / "SharedSupport" / "hamster.yaml"
+    text = path.read_text(encoding="utf-8")
+    if "clean_light" in text:
+        print("  = hamster.yaml: 已有清风皮肤预设，无需修改")
+        return
+    anchor = "\n# RIME 引擎相关配置"
+    if anchor not in text:
+        print("  ! hamster.yaml: 未找到 colorSchemas 结束锚点，跳过皮肤预设")
+        return
+    path.write_text(text.replace(anchor, SKIN_PRESETS_YAML + anchor), encoding="utf-8")
+    note("hamster.yaml: 注入 5 套清风皮肤预设（+跟随系统共 6 套）")
+
+
+def patch_keyboard_config_fallback(root: Path) -> None:
+    """无 App Group 时键盘读不到主 App 写的 build/hamster.plist，配置全默认；
+    初始化先自举，plist 缺失时回退读共享目录 hamster.yaml。"""
+    path = (root / "Packages/HamsterKeyboardKit/Sources/KeyboardKit/Keyboard"
+            / "KeyboardContext.swift")
+    text = path.read_text(encoding="utf-8")
+    old = """    do {"""
+    # 只替换 init(controller:) 里的第一个 do {（配置加载处）
+    idx = text.find("convenience init(")
+    pos = text.find(old, idx) if idx >= 0 else -1
+    if pos >= 0 and "bootstrapKeyboardSandboxIfNeeded" not in text:
+        text = (text[:pos]
+                + "    // 清风输入法：无 App Group 时先自举方案/配置到扩展沙盒\n"
+                + "    FileManager.bootstrapKeyboardSandboxIfNeeded()\n"
+                + text[pos:])
+        note("KeyboardContext.swift: 初始化先自举")
+    old2 = """    } catch {
+      Logger.statistics.error("load build/hamster.yaml error: \\(error.localizedDescription)")
+    }"""
+    new2 = """    } catch {
+      // 清风输入法：plist 缺失（无 App Group 降级）回退读 hamster.yaml
+      self.hamsterConfiguration = try? HamsterConfigurationRepositories.shared
+        .loadFromYAML(FileManager.appGroupSharedSupportDirectoryURL
+          .appendingPathComponent("hamster.yaml"))
+      Logger.statistics.error("load build/hamster.yaml error: \\(error.localizedDescription)")
+    }"""
+    if old2 in text:
+        text = text.replace(old2, new2)
+        note("KeyboardContext.swift: 配置 plist 缺失回退 hamster.yaml")
+    elif "回退读 hamster.yaml" in text:
+        print("  = KeyboardContext.swift: 已有配置回退，无需修改")
+    path.write_text(text, encoding="utf-8")
+
+
+def patch_prebuild_schemas(root: Path) -> None:
+    """CI 预编译输入方案词库并打回 wanxiang-mini.zip。
+
+    背景：无 App Group 时键盘扩展靠自举解压原始方案，但原始方案无 build/
+    编译产物、扩展启动不部署，librime 无词库可用 -> 打字无候选词；
+    在扩展内编译 50MB+ 词库又有内存上限风险。故在 CI（macOS）用
+    rime_deployer 预先部署全部方案，把 build/ 塞回方案包，扩展解压即用。
+    """
+    path = root / "InputSchemaBuild.sh"
+    if not path.exists():
+        print("  ! 无 InputSchemaBuild.sh，跳过预编译补丁")
+        return
+    text = path.read_text(encoding="utf-8")
+    marker = "# 清风输入法：预编译输入方案词库"
+    if marker in text:
+        print("  = InputSchemaBuild.sh: 已有预编译步骤，无需修改")
+        return
+    addition = '''
+''' + marker + '''（无 App Group 时键盘扩展解压即用，避免无候选词）
+if ! command -v rime_deployer >/dev/null 2>&1; then
+  brew install librime
+fi
+rime_deployer --version || true
+prebuild_dir="$(mktemp -d)"
+mkdir -p "${prebuild_dir}/shared" "${prebuild_dir}/user"
+unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/SharedSupport.zip" -d "${prebuild_dir}/shared"
+unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" -d "${prebuild_dir}/user"
+rime_deployer --build "${prebuild_dir}/user" "${prebuild_dir}/shared"
+test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml"
+test -f "${prebuild_dir}/user/build/t9.schema.yaml"
+ls -lh "${prebuild_dir}/user/build"
+# 只把编译产物 build/ 加回方案包（不含 installation.yaml / userdb）
+(cd "${prebuild_dir}/user" && zip -qry \\
+  "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" build)
+unzip -l "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" | grep -q 'build/wanxiang.schema.yaml'
+rm -rf "${prebuild_dir}"
+echo "Prebuilt rime schemas packed into wanxiang-mini.zip."
+'''
+    path.write_text(text.rstrip("\n") + "\n" + addition, encoding="utf-8")
+    note("InputSchemaBuild.sh: CI 预编译方案词库 build/ 打回 wanxiang-mini.zip")
 
 
 def main(argv: list[str]) -> int:
@@ -360,6 +573,9 @@ def main(argv: list[str]) -> int:
     customize_hamster_yaml(root)
     pin_schema_inputs(root)
     patch_no_app_group_fallback(root)
+    patch_skin_presets(root)
+    patch_keyboard_config_fallback(root)
+    patch_prebuild_schemas(root)
     print(f"完成（{len(changes)} 处修改）。bundle id 未改动，交自签工具处理。")
     return 0
 
