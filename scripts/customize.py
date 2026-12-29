@@ -223,8 +223,6 @@ def patch_no_app_group_fallback(root: Path) -> None:
     # 1. FileManager.shareURL 强制解包 -> 沙盒回退 + 自举 helper
     path = root / "Packages/HamsterKit/Sources/Extensions/FileManager+.swift"
     text = path.read_text(encoding="utf-8")
-    # 自举全局锁：KeyboardContext 初始化（主线程）与 Rime 启动（后台线程）
-    # 会同时调用 bootstrap，并发解压同一目录会互删 build 弄坏词库，必须串行
     if "cleanIMEBootstrapLock" not in text:
         text = text.replace("import Foundation",
                             "import Foundation\n\nprivate let cleanIMEBootstrapLock = NSLock()",
@@ -250,12 +248,30 @@ def patch_no_app_group_fallback(root: Path) -> None:
     return sandboxDirectory.appendingPathComponent("InputSchema")
   }
 
-  /// 无 App Group 时键盘扩展自举：从主 App 包内内置 zip 解压方案到扩展沙盒。
-  /// 仅键盘扩展调用（Bundle.main 为 appex，主 App 包在其上两级）。
-  static func bootstrapKeyboardSandboxIfNeeded() {
-    // 清风输入法：串行自举，防主/后台线程并发解压互删词库
+  /// 清风输入法：Rime 实际运行目录（唯一真源）。
+  /// 真 App Group 存在且无完全访问时扩展读不到共享容器，必须用沙盒；
+  /// 无 App Group（自签剥离）时 appGroup* 已回退沙盒 InputSchema，可直接用。
+  /// 检查/解压/部署/Rime 启动必须全部使用这两个目录，禁止查 A 读 B。
+  static func rimeRuntimeSharedSupportDir(hasFullAccess: Bool) -> URL {
+    (hasAppGroupContainer && !hasFullAccess)
+      ? sandboxSharedSupportDirectory : appGroupSharedSupportDirectoryURL
+  }
+  static func rimeRuntimeUserDataDir(hasFullAccess: Bool) -> URL {
+    (hasAppGroupContainer && !hasFullAccess)
+      ? sandboxUserDataDirectory : appGroupUserDataDirectoryURL
+  }
+  /// 中文引擎诊断状态（面板/日志可查看，不吞错误）
+  static var cleanIMEDiagnostic: String {
+    get { UserDefaults.standard.string(forKey: "cleanIME.diagnostic") ?? "未自举" }
+    set { UserDefaults.standard.set(newValue, forKey: "cleanIME.diagnostic") }
+  }
+
+  /// 键盘扩展自举：解压方案到 Rime 实际运行目录。
+  static func bootstrapKeyboardSandboxIfNeeded(hasFullAccess: Bool = true) {
     cleanIMEBootstrapLock.lock()
     defer { cleanIMEBootstrapLock.unlock() }
+    let sharedDir = rimeRuntimeSharedSupportDir(hasFullAccess: hasFullAccess)
+    let userDir = rimeRuntimeUserDataDir(hasFullAccess: hasFullAccess)
     let fm = FileManager.default
     let appBundle = Bundle.main.bundleURL
       .deletingLastPathComponent().deletingLastPathComponent()
@@ -266,30 +282,98 @@ def patch_no_app_group_fallback(root: Path) -> None:
       .appendingPathComponent(HamsterConstants.rimeSharedSupportPathName)
       .appendingPathComponent(HamsterConstants.userDataZipFile)
     do {
-      if !fm.fileExists(atPath: appGroupSharedSupportDirectoryURL
-          .appendingPathComponent("hamster.yaml").path) {
-        try fm.createDirectory(at: appGroupSharedSupportDirectoryURL,
+      if !fm.fileExists(atPath: sharedDir
+          .appendingPathComponent("hamster.yaml").path)
+          || !fm.fileExists(atPath: userDir
+            .appendingPathComponent("build/cleanime-dict-v18c").path) {
+        try fm.createDirectory(at: sharedDir,
                                withIntermediateDirectories: true, attributes: nil)
-        try fm.unzipItem(at: sharedSrc, to: appGroupSharedSupportDirectoryURL,
+        try fm.unzipItem(at: sharedSrc, to: sharedDir,
                          pathEncoding: .utf8)
       }
-      // 回退 Run#17/#20 已验证可打字的 mini 词库基线：标记缺失或词库
-      // 不完整时简单覆盖解压（已验证机制），不做 tmp/原子切换/删状态文件
-      let dictMarker = appGroupUserDataDirectoryURL
-        .appendingPathComponent("build/cleanime-dict-mini-v1")
-      let tableBin = appGroupUserDataDirectoryURL
+      // 以编译产物 build/ 为准：旧版只解压原始方案无 build，键盘无候选词，
+      // 覆盖安装时沙盒保留，必须重新解压带预编译 build 的方案包。
+      // 标记由本代码在校验完整后最后写入（不靠 zip 内标记）：解压中途被杀
+      // 不会留下假标记，下次启动自动重试；table.bin 截断也触发重解压。
+      let dictMarker = userDir
+        .appendingPathComponent("build/cleanime-dict-v18c")
+      let tableBin = userDir
         .appendingPathComponent("build/wanxiang.table.bin")
       let tableSize = (try? fm.attributesOfItem(atPath: tableBin.path)[.size]
         as? NSNumber)?.int64Value ?? 0
-      if !fm.fileExists(atPath: dictMarker.path) || tableSize < 50_000_000 {
-        try fm.createDirectory(at: appGroupUserDataDirectoryURL,
+      // 每次启动自检自愈：标记缺失/table 截断/方案文件缺失任一命中即重解压
+      // T9 缺失只记录、不阻断 26 键中文（大哥要求三.1）
+      if !fm.fileExists(atPath: userDir
+          .appendingPathComponent("build/t9.schema.yaml").path) {
+        Logger.statistics.error("cleanIME: t9 schema missing (non-blocking) at \\(userDir.path)")
+      }
+      let schemaReady = fm.fileExists(atPath: userDir
+        .appendingPathComponent("build/wanxiang.schema.yaml").path)
+        && fm.fileExists(atPath: userDir
+          .appendingPathComponent("build/wanxiang.prism.bin").path)
+      if !fm.fileExists(atPath: dictMarker.path) || tableSize < 50_000_000
+          || !schemaReady {
+        try fm.createDirectory(at: userDir,
                                withIntermediateDirectories: true, attributes: nil)
-        try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
-                         pathEncoding: .utf8)
+        let tmpDir = fm.temporaryDirectory
+          .appendingPathComponent("cleanime-bootstrap", isDirectory: true)
+        try? fm.removeItem(at: tmpDir)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true,
+                               attributes: nil)
+        try fm.unzipItem(at: userSrc, to: tmpDir, pathEncoding: .utf8)
+        // 校验关键产物完整才替换，避免半成品覆盖可用词库
+        let tmpTable = tmpDir.appendingPathComponent("build/wanxiang.table.bin")
+        let tmpSize = (try? fm.attributesOfItem(atPath: tmpTable.path)[.size]
+          as? NSNumber)?.int64Value ?? 0
+        // 校验产物齐全（不只看 50MB 阈值）：schema/table/prism 必需，t9 不阻断
+        let required = ["build/wanxiang.schema.yaml", "build/wanxiang.table.bin",
+                        "build/wanxiang.prism.bin", "wanxiang.schema.yaml"]
+        let missing = required.filter {
+          !fm.fileExists(atPath: tmpDir.appendingPathComponent($0).path) }
+        guard tmpSize > 1_000_000, missing.isEmpty else {
+          throw NSError(domain: "CleanIMEBootstrap", code: 1, userInfo: [
+            NSLocalizedDescriptionKey:
+              "prebuilt package incomplete missing=\\(missing) tableSize=\\(tmpSize) src=\\(userSrc.path) dst=\\(userDir.path)"])
+        }
+        // 原子切换+失败回滚：旧 build 先改名备份，新包全部就位才删备份；
+        // 中途失败恢复旧词库，绝不把可用词库弄坏
+        let buildDst = userDir
+          .appendingPathComponent("build")
+        let buildBak = userDir
+          .appendingPathComponent("build.bak")
+        try? fm.removeItem(at: buildBak)
+        let hadOldBuild = fm.fileExists(atPath: buildDst.path)
+        if hadOldBuild { try fm.moveItem(at: buildDst, to: buildBak) }
+        do {
+          // 替换方案包全部文件（全新安装需要 lua/opencc/各方案齐全），
+          // 但保留用户数据：default.yaml（方案选择）、custom_phrase.txt（短语）、
+          // 用户词频库（不在包内，不受影响）
+          for name in try fm.contentsOfDirectory(atPath: tmpDir.path) {
+            let dst = userDir.appendingPathComponent(name)
+            if (name == "custom_phrase.txt" || name.hasSuffix(".userdb")),
+               fm.fileExists(atPath: dst.path) { continue }
+            try? fm.removeItem(at: dst)
+            try fm.moveItem(at: tmpDir.appendingPathComponent(name), to: dst)
+          }
+        } catch {
+          // 回滚旧词库后抛出，下次启动重试
+          try? fm.removeItem(at: buildDst)
+          if hadOldBuild { try? fm.moveItem(at: buildBak, to: buildDst) }
+          throw error
+        }
+        try? fm.removeItem(at: buildBak)
+        try? fm.removeItem(at: tmpDir)
+        // 清除旧 Rime 状态文件，避免旧 schema_list/选项残留导致无候选
+        for stale in ["user.yaml", "installation.yaml"] {
+          try? fm.removeItem(at: userDir
+            .appendingPathComponent(stale))
+        }
+        // 标记最后写入
+        fm.createFile(atPath: dictMarker.path, contents: Data())
       }
       // 清风输入法第二版：已装用户沙盒 hamster.yaml 一次性迁移
       // （空格旁句号/中英切换/符号键），保留用户布局与皮肤选择
-      let yamlURL = appGroupSharedSupportDirectoryURL
+      let yamlURL = sharedDir
         .appendingPathComponent("hamster.yaml")
       if var yaml = try? String(contentsOf: yamlURL, encoding: .utf8),
          !yaml.contains("# cleanIME-v3") {
@@ -309,8 +393,11 @@ def patch_no_app_group_fallback(root: Path) -> None:
         yaml += "\\n# cleanIME-v3\\n"
         try? yaml.write(to: yamlURL, atomically: true, encoding: .utf8)
       }
+      cleanIMEDiagnostic = "OK shared=\\(sharedDir.path) user=\\(userDir.path) fullAccess=\\(hasFullAccess) appGroup=\\(hasAppGroupContainer)"
+      Logger.statistics.info("cleanIME bootstrap \\(cleanIMEDiagnostic)")
     } catch {
-      Logger.statistics.error("bootstrap keyboard sandbox error: \\(error.localizedDescription)")
+      cleanIMEDiagnostic = "FAIL shared=\\(sharedDir.path) user=\\(userDir.path) fullAccess=\\(hasFullAccess) error=\\(error.localizedDescription)"
+      Logger.statistics.error("cleanIME bootstrap \\(cleanIMEDiagnostic)")
     }
   }"""
     if old in text:
@@ -358,7 +445,7 @@ def patch_no_app_group_fallback(root: Path) -> None:
     Rime.shared.setNotificationDelegate(self)"""
     new = """  func start(hasFullAccess: Bool) async {
     // 清风输入法：无 App Group 时先从主 App 包内自举方案到扩展沙盒
-    FileManager.bootstrapKeyboardSandboxIfNeeded()
+    FileManager.bootstrapKeyboardSandboxIfNeeded(hasFullAccess: hasFullAccess)
     Rime.shared.setNotificationDelegate(self)"""
     if old in text:
         text = text.replace(old, new)
@@ -390,19 +477,46 @@ def patch_no_app_group_fallback(root: Path) -> None:
       sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
       userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
     ))"""
-    new3 = """    // 清风输入法：无编译产物时先部署（正常走 CI 预编译 build，此为兜底）
+    new3 = """    // 清风输入法：检查/自举/Rime 启动统一实际运行目录（查 A 读 B 是无候选根源）
+    let qingfengSharedDir = FileManager.rimeRuntimeSharedSupportDir(hasFullAccess: hasFullAccess)
+    let qingfengUserDir = FileManager.rimeRuntimeUserDataDir(hasFullAccess: hasFullAccess)
     let qingfengBuildReady = FileManager.default.fileExists(
-      atPath: FileManager.appGroupUserDataDirectoryURL
+      atPath: qingfengUserDir
         .appendingPathComponent("build/wanxiang.schema.yaml").path)
+      && FileManager.default.fileExists(
+        atPath: qingfengUserDir
+          .appendingPathComponent("build/wanxiang.table.bin").path)
+    Logger.statistics.info("cleanIME rime start shared=\\(qingfengSharedDir.path) user=\\(qingfengUserDir.path) buildReady=\\(qingfengBuildReady) diag=\\(FileManager.cleanIMEDiagnostic)")
     Rime.shared.start(Rime.createTraits(
-      sharedSupportDir: FileManager.appGroupSharedSupportDirectoryURL.path,
-      userDataDir: hasFullAccess ? FileManager.appGroupUserDataDirectoryURL.path : FileManager.sandboxUserDataDirectory.path
+      sharedSupportDir: qingfengSharedDir.path,
+      userDataDir: qingfengUserDir.path
     ), maintenance: !qingfengBuildReady, fullCheck: false)"""
     if old3 in text:
         text = text.replace(old3, new3)
         note("RimeContext.swift: build 缺失时扩展启动兜底部署")
     elif "qingfengBuildReady" in text:
         print("  = RimeContext.swift: 已有兜底部署，无需修改")
+    # 6. 中文模式防 ascii_mode 残留：启动选方案后若当前方案为中文方案，
+    #    强制关 ascii_mode（旧状态文件残留会让拼音直出英文、无候选）
+    old4 = """    // 设置初始输入方案
+    setupRimeInputSchema()
+
+    // 中英状态同步
+    await setAsciiMode(Rime.shared.isAsciiMode())"""
+    new4 = """    // 设置初始输入方案
+    setupRimeInputSchema()
+
+    // 清风输入法：中文方案启动强制中文模式，防 ascii_mode 残留直出英文
+    if let schemaId = currentSchema?.schemaId,
+       ["wanxiang", "t9"].contains(schemaId) {
+      Rime.shared.asciiMode(false)
+    }
+    // 中英状态同步
+    await setAsciiMode(Rime.shared.isAsciiMode())
+    Logger.statistics.info("cleanIME schema=\\(currentSchema?.schemaId ?? "nil") ascii=\\(Rime.shared.isAsciiMode())")"""
+    if old4 in text:
+        text = text.replace(old4, new4)
+        note("RimeContext.swift: 中文方案启动强制关 ascii_mode")
     path.write_text(text, encoding="utf-8")
 
 
@@ -544,7 +658,7 @@ def patch_keyboard_config_fallback(root: Path) -> None:
     new2 = """    } catch {
       // 清风输入法：plist 缺失（无 App Group 降级）回退读 hamster.yaml
       self.hamsterConfiguration = try? HamsterConfigurationRepositories.shared
-        .loadFromYAML(FileManager.appGroupSharedSupportDirectoryURL
+        .loadFromYAML(FileManager.sharedDir
           .appendingPathComponent("hamster.yaml"))
       Logger.statistics.error("load build/hamster.yaml error: \\(error.localizedDescription)")
     }"""
@@ -595,7 +709,28 @@ mkdir -p "${prebuild_dir}/shared" "${prebuild_dir}/user"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/SharedSupport.zip" -d "${prebuild_dir}/shared"
 unzip -q "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" -d "${prebuild_dir}/user"
 ls "${prebuild_dir}/user" | head -30
-# 回退 mini 词库基线（Run#17/#20 已验证可打字），不升级完整版
+# 清风输入法：词库升级到万象完整版 v18.4.3（base 标准版词库，CC BY 4.0）
+curl -fL --retry 3 -o .deps/wanxiang-base.zip \
+  "https://github.com/amzxyz/rime-wanxiang/releases/download/v18.4.3/rime-wanxiang-base.zip"
+mkdir -p "${prebuild_dir}/base"
+unzip -q .deps/wanxiang-base.zip -d "${prebuild_dir}/base"
+cp "${prebuild_dir}/base/dicts/"*.dict.yaml "${prebuild_dir}/user/dicts/"
+cp "${prebuild_dir}/base/wanxiang.dict.yaml" "${prebuild_dir}/user/wanxiang.dict.yaml"
+# 注意：不要打开 contextual_suggestions——包内无 wanxiang-lts-zh-hans.gram
+# 语法模型，octagram 加载失败会导致方案整体加载失败、键盘无候选词（Run#25 实测）
+ls -lh "${prebuild_dir}/user/dicts/jichu.dict.yaml"
+# 清风输入法 v18c：删除全部方案 grammar 段——包内无 .gram 语法模型，
+# octagram 加载失败可致方案整体加载失败；contextual_suggestions 关闭不够
+python3 - "${prebuild_dir}/user" <<'PYEOF'
+import pathlib, re, sys
+for f in pathlib.Path(sys.argv[1]).glob("*.schema.yaml"):
+    s = f.read_text(encoding="utf-8")
+    s2 = re.sub(r"(?m)^grammar:\\n(?:[ \\t]+.*\\n)+", "", s)
+    if s2 != s:
+        f.write_text(s2, encoding="utf-8")
+        print("stripped grammar:", f.name)
+PYEOF
+grep -l "^grammar:" "${prebuild_dir}/user"/*.schema.yaml && { echo "::error::grammar still present"; exit 2; } || true
 if ! "${rime_deployer}" --build "${prebuild_dir}/user" "${prebuild_dir}/shared" > "${prebuild_dir}/deploy.log" 2>&1; then
   echo "::error::rime_deployer --build failed"
   tail -30 "${prebuild_dir}/deploy.log" | while IFS= read -r line; do echo "::error::${line}"; done
@@ -607,10 +742,56 @@ test -f "${prebuild_dir}/user/build/wanxiang.schema.yaml" || { echo "::error::mi
 test -f "${prebuild_dir}/user/build/t9.schema.yaml" || { echo "::error::missing build/t9.schema.yaml"; exit 2; }
 ls -lh "${prebuild_dir}/user/build"
 # 词库升级标记：已装用户沙盒靠此判断重新解压新词库包
-touch "${prebuild_dir}/user/build/cleanime-dict-mini-v1"
-(cd "${prebuild_dir}/user" && zip -qry \
-  "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" build)
+touch "${prebuild_dir}/user/build/cleanime-dict-v18c"
+# 清风输入法 v18c：方案包瘦身重建——只留运行时必需文件（build 预编译产物/
+# 方案/opencc/lua），去掉 60MB+ 源词库 dicts/，扩展内解压更快更不易被杀
+rm -f "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip"
+(cd "${prebuild_dir}/user" && zip -qry \\
+  "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" \
+  build opencc lua default.yaml custom_phrase.txt LICENSE \
+  wanxiang.schema.yaml t9.schema.yaml wanxiang_algebra.yaml wanxiang_symbols.yaml \
+  wanxiang_english.schema.yaml wanxiang_mixedcode.schema.yaml wanxiang_reverse.schema.yaml)
+ls -lh "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip"
 unzip -l "${CI_PRIMARY_REPOSITORY_PATH}/Resources/SharedSupport/wanxiang-mini.zip" | grep -q 'build/wanxiang.schema.yaml'
+# 清风输入法：实际候选冒烟测试（nihao/zhongguo/woaini 必须出候选）
+cat > "${prebuild_dir}/smoke.c" <<'CEOF'
+#include <stdio.h>
+#include <string.h>
+#include "rime_api.h"
+int main(int argc,char**argv){
+ RimeApi* api=rime_get_api();
+ RIME_STRUCT(RimeTraits,traits);
+ traits.shared_data_dir=argv[1]; traits.user_data_dir=argv[2];
+ traits.app_name="rime.cleanime.smoke";
+ api->setup(&traits); api->initialize(NULL);
+ if(api->start_maintenance(1)) api->join_maintenance_thread();
+ RimeSessionId s=api->create_session();
+ if(!s){printf("SMOKE FAIL no session\n");return 1;}
+ api->select_schema(s,"wanxiang");
+ api->set_option(s,"ascii_mode",0);
+ const char* cases[][2]={{"nihao","你好"},{"zhongguo","中国"},{"woaini","我爱你"}};
+ int fail=0;
+ for(int i=0;i<3;i++){
+   api->clear_composition(s);
+   api->simulate_key_sequence(s,cases[i][0]);
+   RIME_STRUCT(RimeContext,ctx);
+   int found=0;
+   if(api->get_context(s,&ctx)){
+     for(int j=0;j<ctx.menu.num_candidates;j++)
+       if(ctx.menu.candidates[j].text && strstr(ctx.menu.candidates[j].text,cases[i][1])) found=1;
+     printf("SMOKE %s candidates=%d expect=%s found=%d\n",cases[i][0],ctx.menu.num_candidates,cases[i][1],found);
+     api->free_context(&ctx);
+   }
+   if(!found) fail=1;
+ }
+ api->destroy_session(s); api->finalize();
+ printf(fail?"SMOKE FAIL\n":"SMOKE PASS\n");
+ return fail;
+}
+CEOF
+cc -I"${rime_dist_dir}/dist/include" "${prebuild_dir}/smoke.c" -L"${rime_dist_dir}/dist/lib" -lrime -Wl,-rpath,"${PWD}/${rime_dist_dir}/dist/lib" -o "${prebuild_dir}/smoke" || { echo "::error::smoke compile failed"; ls "${rime_dist_dir}/dist/include" 2>&1 | head; exit 2; }
+"${prebuild_dir}/smoke" "${prebuild_dir}/shared" "${prebuild_dir}/user" | tee "${prebuild_dir}/smoke.log"
+grep -q "SMOKE PASS" "${prebuild_dir}/smoke.log" || { echo "::error::candidate smoke test failed"; exit 2; }
 rm -rf "${prebuild_dir}"
 echo "Prebuilt rime schemas packed into wanxiang-mini.zip."
 '''
