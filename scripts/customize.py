@@ -691,6 +691,12 @@ def patch_features2(root: Path) -> None:
         text = path.read_text(encoding="utf-8")
         if patch["new"] in text:
             continue
+        # 幂等：补丁已被后续补丁改动时 new 不再精确命中，
+        # 凭 new 中首行清风标记判断已应用，避免重复定义（CI 会跑两次定制）
+        markers = [ln.strip() for ln in patch["new"].splitlines()
+                   if "清风输入法" in ln]
+        if markers and markers[0] in text:
+            continue
         if text.count(patch["old"]) == 0:
             # 已应用且被后续补丁改动过（重复运行），跳过保证幂等
             continue
