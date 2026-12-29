@@ -572,6 +572,78 @@ echo "Prebuilt rime schemas packed into wanxiang-mini.zip."
     note("InputSchemaBuild.sh: CI 预编译方案词库 build/ 打回 wanxiang-mini.zip")
 
 
+def patch_features2(root: Path) -> None:
+    """第二版：皮肤面板/键盘音效/剪贴板短语/WebDAV同步。
+
+    键盘侧功能自包含在扩展沙盒（企业签无 App Group 时主 App 与扩展不互通）；
+    同步在主 App。文件与补丁数据在仓库 features2/（与 scripts/ 同级）。
+    """
+    import base64
+    import importlib.util
+    import json
+
+    features2 = Path(__file__).resolve().parent.parent / "features2"
+    if not features2.is_dir():
+        print("  ! 无 features2/ 目录，跳过第二版")
+        return
+
+    copies = [
+        ("keyboard/CleanIMEPanel.swift",
+         "Packages/HamsterKeyboardKit/Sources/View/CleanIME/CleanIMEPanel.swift"),
+        ("app/CleanIMESync.swift",
+         "Packages/HamsteriOS/Sources/CleanIME/CleanIMESync.swift"),
+        ("app/CleanIMESyncViewController.swift",
+         "Packages/HamsteriOS/Sources/CleanIME/CleanIMESyncViewController.swift"),
+    ]
+    for src_rel, dst_rel in copies:
+        src = features2 / src_rel
+        dst = root / dst_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        data = src.read_bytes()
+        if not dst.exists() or dst.read_bytes() != data:
+            dst.write_bytes(data)
+            note(f"第二版文件 {dst_rel}")
+
+    # 键盘音效 WAV（base64 存仓库，解码进 HamsterKeyboardKit 资源）
+    spec = importlib.util.spec_from_file_location(
+        "sounds_data", features2 / "sounds_data.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sounds_dir = (root / "Packages/HamsterKeyboardKit/Sources/Resources"
+                  / "CleanIMESounds")
+    sounds_dir.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for name, b64 in module.SOUNDS.items():
+        data = base64.b64decode(b64)
+        dst = sounds_dir / name
+        if not dst.exists() or dst.read_bytes() != data:
+            dst.write_bytes(data)
+            written += 1
+    if written:
+        note(f"键盘音效 {written} 个 WAV -> CleanIMESounds/")
+    else:
+        print("  = 键盘音效 WAV 已就位，无需修改")
+
+    # 上游接合补丁（old/new 精确替换；new 已存在则跳过，保证幂等）
+    patches = json.loads((features2 / "patches.json").read_text(encoding="utf-8"))
+    applied = 0
+    for patch in patches:
+        path = root / patch["file"]
+        text = path.read_text(encoding="utf-8")
+        if patch["new"] in text:
+            continue
+        if text.count(patch["old"]) != 1:
+            raise SystemExit(
+                f"第二版补丁 old 未唯一命中: {patch['file']} "
+                f"(count={text.count(patch['old'])})，上游可能已变更，停下排查")
+        path.write_text(text.replace(patch["old"], patch["new"]), encoding="utf-8")
+        applied += 1
+    if applied:
+        note(f"第二版接合补丁 {applied} 处")
+    else:
+        print("  = 第二版接合补丁已全部应用，无需修改")
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path.cwd()
     markers = [
@@ -593,6 +665,7 @@ def main(argv: list[str]) -> int:
     patch_no_app_group_fallback(root)
     patch_skin_presets(root)
     patch_keyboard_config_fallback(root)
+    patch_features2(root)
     patch_prebuild_schemas(root)
     print(f"完成（{len(changes)} 处修改）。bundle id 未改动，交自签工具处理。")
     return 0
