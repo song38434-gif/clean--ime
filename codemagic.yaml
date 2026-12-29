@@ -57,7 +57,8 @@ workflows:
           cp -R "$APP_PATH" Payload/
           zip -qry "$IPA_NAME" Payload
           rm -rf Payload
-          unzip -l "$IPA_NAME" | grep -q 'PlugIns/HamsterKeyboard.appex/'
+          unzip -l "$IPA_NAME" > /tmp/ipa-list.txt
+          grep -q 'PlugIns/HamsterKeyboard.appex/' /tmp/ipa-list.txt
           shasum -a 256 "$IPA_NAME" | tee "$IPA_NAME.sha256"
           ls -lh "$IPA_NAME"
     artifacts:
