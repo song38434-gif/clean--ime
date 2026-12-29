@@ -208,6 +208,139 @@ def pin_schema_inputs(root: Path) -> None:
         print("  = InputSchemaBuild.sh: 下载版本已锁定，无需修改")
 
 
+def patch_no_app_group_fallback(root: Path) -> None:
+    """企业签/自签时 App Group 常被签名工具剥离（描述文件未授予原团队的组），
+    containerURL 返回 nil，上游多处强制解包会直接闪退（初次编译方案阶段）。
+    降级策略：无共享容器时回退到各自沙盒；键盘扩展首次启动从主 App 包内
+    内置 zip 自举解压方案到扩展沙盒，并自动选默认方案。"""
+    # 1. FileManager.shareURL 强制解包 -> 沙盒回退 + 自举 helper
+    path = root / "Packages/HamsterKit/Sources/Extensions/FileManager+.swift"
+    text = path.read_text(encoding="utf-8")
+    old = """  static var shareURL: URL {
+    FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName)!
+      .appendingPathComponent("InputSchema")
+  }"""
+    new = """  static var hasAppGroupContainer: Bool {
+    FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName) != nil
+  }
+
+  static var shareURL: URL {
+    // 清风输入法：自签剥离 App Group 时回退沙盒，避免强制解包闪退
+    if let container = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName) {
+      return container.appendingPathComponent("InputSchema")
+    }
+    return sandboxDirectory.appendingPathComponent("InputSchema")
+  }
+
+  /// 无 App Group 时键盘扩展自举：从主 App 包内内置 zip 解压方案到扩展沙盒。
+  /// 仅键盘扩展调用（Bundle.main 为 appex，主 App 包在其上两级）。
+  static func bootstrapKeyboardSandboxIfNeeded() {
+    guard !hasAppGroupContainer else { return }
+    let fm = FileManager.default
+    let appBundle = Bundle.main.bundleURL
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let sharedSrc = appBundle
+      .appendingPathComponent(HamsterConstants.rimeSharedSupportPathName)
+      .appendingPathComponent(HamsterConstants.inputSchemaZipFile)
+    let userSrc = appBundle
+      .appendingPathComponent(HamsterConstants.rimeSharedSupportPathName)
+      .appendingPathComponent(HamsterConstants.userDataZipFile)
+    do {
+      if !fm.fileExists(atPath: appGroupSharedSupportDirectoryURL
+        .appendingPathComponent("hamster.yaml").path) {
+        try fm.createDirectory(at: appGroupSharedSupportDirectoryURL,
+                               withIntermediateDirectories: true, attributes: nil)
+        try fm.unzipItem(at: sharedSrc, to: appGroupSharedSupportDirectoryURL,
+                         pathEncoding: .utf8)
+      }
+      if !fm.fileExists(atPath: appGroupUserDataDirectoryURL
+        .appendingPathComponent("wanxiang.schema.yaml").path) {
+        try fm.createDirectory(at: appGroupUserDataDirectoryURL,
+                               withIntermediateDirectories: true, attributes: nil)
+        try fm.unzipItem(at: userSrc, to: appGroupUserDataDirectoryURL,
+                         pathEncoding: .utf8)
+      }
+    } catch {
+      Logger.statistics.error("bootstrap keyboard sandbox error: \\(error.localizedDescription)")
+    }
+  }"""
+    if old in text:
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        note("FileManager+.swift: shareURL 无 App Group 回退沙盒 + 键盘自举解压")
+    elif "bootstrapKeyboardSandboxIfNeeded" in text:
+        print("  = FileManager+.swift: 已有无 App Group 回退，无需修改")
+    else:
+        print("  ! FileManager+.swift: 未找到 shareURL 原文，跳过（上游可能已变更）")
+
+    # 2. PersistentController 强制解包 -> 沙盒回退
+    path = root / "Packages/HamsterKit/Sources/Persistent/PersistentController.swift"
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        old = """    let storeURL = FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName)!
+      .appendingPathComponent("\\(name).sqlite")"""
+        new = """    // 清风输入法：无 App Group 时回退沙盒，避免强制解包闪退
+    let storeURL = (FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: HamsterConstants.appGroupName)
+      ?? FileManager.sandboxDirectory)
+      .appendingPathComponent("\\(name).sqlite")"""
+        if old in text:
+            path.write_text(text.replace(old, new), encoding="utf-8")
+            note("PersistentController.swift: 无 App Group 回退沙盒")
+        elif "无 App Group 时回退沙盒" in text:
+            print("  = PersistentController.swift: 已有回退，无需修改")
+
+    # 3. UserDefaults.hamster 强制解包 -> standard 回退
+    path = root / "Packages/HamsterKit/Sources/Extensions/UserDefaults+.swift"
+    text = path.read_text(encoding="utf-8")
+    old = "  static let hamster = UserDefaults(suiteName: HamsterConstants.appGroupName)!"
+    new = ("  // 清风输入法：无 App Group 时回退 standard，避免强制解包闪退\n"
+           "  static let hamster = UserDefaults(suiteName: HamsterConstants.appGroupName) ?? .standard")
+    if old in text:
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        note("UserDefaults+.swift: 无 App Group 回退 standard")
+    elif "?? .standard" in text:
+        print("  = UserDefaults+.swift: 已有回退，无需修改")
+
+    # 4. 键盘启动自举 + 无共享配置时自动选默认方案
+    path = root / "Packages/HamsterKeyboardKit/Sources/RimeContext/RimeContext.swift"
+    text = path.read_text(encoding="utf-8")
+    old = """  func start(hasFullAccess: Bool) async {
+    Rime.shared.setNotificationDelegate(self)"""
+    new = """  func start(hasFullAccess: Bool) async {
+    // 清风输入法：无 App Group 时先从主 App 包内自举方案到扩展沙盒
+    FileManager.bootstrapKeyboardSandboxIfNeeded()
+    Rime.shared.setNotificationDelegate(self)"""
+    if old in text:
+        text = text.replace(old, new)
+        note("RimeContext.swift: 键盘启动自举方案")
+    old2 = """      guard let currentSchema = selectSchemas.first else {
+        Logger.statistics.error("rime select schemas is empty.")
+        return
+      }"""
+    new2 = """      guard let currentSchema = selectSchemas.first else {
+        // 清风输入法：无共享配置（自签剥离 App Group）时自动选默认方案
+        let available = Rime.shared.getAvailableRimeSchemas().sorted()
+        if let fallback = available.first(where: { $0.schemaId == HamsterConstants.defaultRimeSchemaId }) ?? available.first {
+          self.schemas = available
+          self.selectSchemas = [fallback]
+          self.currentSchema = fallback
+          let handle = Rime.shared.setSchema(fallback.schemaId)
+          Logger.statistics.info("fallback schema: \\(fallback.schemaName), handle = \\(handle)")
+        } else {
+          Logger.statistics.error("rime select schemas is empty.")
+        }
+        return
+      }"""
+    if old2 in text:
+        text = text.replace(old2, new2)
+        note("RimeContext.swift: 无共享配置自动选默认方案")
+    path.write_text(text, encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path.cwd()
     markers = [
@@ -226,6 +359,7 @@ def main(argv: list[str]) -> int:
     customize_display_name(root)
     customize_hamster_yaml(root)
     pin_schema_inputs(root)
+    patch_no_app_group_fallback(root)
     print(f"完成（{len(changes)} 处修改）。bundle id 未改动，交自签工具处理。")
     return 0
 
