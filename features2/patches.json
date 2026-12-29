@@ -188,5 +188,20 @@
     "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardToolbarView.swift",
     "old": "  func combine() {\n    rimeContext.userInputKeyPublished\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] in\n        guard let self = self else { return }\n        let isEmpty = $0.isEmpty\n        self.commonFunctionBar.isHidden = !isEmpty\n        self.candidateBarView.isHidden = isEmpty\n\n        if self.candidateBarView.superview == nil {\n          candidateBarView.setStyle(self.style)\n          addSubview(candidateBarView)\n          candidateBarView.fillSuperview()\n        }\n",
     "new": "  func combine() {\n    // 清风输入法：候选栏常驻且与功能按钮同排不重叠（左：图标/面板/剪贴板，右：收起）\n    commonFunctionBar.isHidden = false\n    candidateBarView.isHidden = false\n    if candidateBarView.superview == nil {\n      candidateBarView.setStyle(style)\n      candidateBarView.translatesAutoresizingMaskIntoConstraints = false\n      addSubview(candidateBarView)\n      let cleanIMELeftInset: CGFloat = keyboardContext.displayAppIconButton ? 132 : 88\n      let cleanIMERightInset: CGFloat = keyboardContext.displayKeyboardDismissButton ? 44 : 0\n      NSLayoutConstraint.activate([\n        candidateBarView.topAnchor.constraint(equalTo: topAnchor),\n        candidateBarView.bottomAnchor.constraint(equalTo: bottomAnchor),\n        candidateBarView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: cleanIMELeftInset),\n        candidateBarView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -cleanIMERightInset),\n      ])\n    }\n    rimeContext.userInputKeyPublished\n      .receive(on: DispatchQueue.main)\n      .sink { [weak self] in\n        guard let self = self else { return }\n        // 清风输入法：组字与否都不隐藏功能栏/候选栏，入口始终可达\n        self.commonFunctionBar.isHidden = false\n        self.candidateBarView.isHidden = false\n"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "  open func viewWillSetupKeyboard() {\n    let keyboardRootView = KeyboardRootView(",
+    "new": "  open func viewWillSetupKeyboard() {\n    // 清风输入法：重建前先移除旧根视图，避免多次唤起叠层遮挡候选/工具栏、触摸落到旧视图\n    view.subviews.forEach { $0.removeFromSuperview() }\n    let keyboardRootView = KeyboardRootView("
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/View/KeyboardRootView.swift",
+    "old": "      cleanIMEDragHandle.topAnchor.constraint(equalTo: topAnchor),\n      cleanIMEDragHandle.leadingAnchor.constraint(equalTo: leadingAnchor),\n      cleanIMEDragHandle.trailingAnchor.constraint(equalTo: trailingAnchor),\n      cleanIMEDragHandle.heightAnchor.constraint(equalToConstant: 14),",
+    "new": "      // 清风输入法：拖拽手柄只占顶部中央，不遮挡工具栏按钮\n      cleanIMEDragHandle.topAnchor.constraint(equalTo: topAnchor),\n      cleanIMEDragHandle.centerXAnchor.constraint(equalTo: centerXAnchor),\n      cleanIMEDragHandle.widthAnchor.constraint(equalToConstant: 120),\n      cleanIMEDragHandle.heightAnchor.constraint(equalToConstant: 14),"
+  },
+  {
+    "file": "Packages/HamsterKeyboardKit/Sources/Controller/KeyboardInputViewController.swift",
+    "old": "    CleanIMEAudioEngine.install()\n    CleanIMEHapticEngine.install()",
+    "new": "    // 清风输入法：每次唤起按保存布局校准键盘类型，防止莫名切到英文键盘打不了中文\n    if textDocumentProxy.keyboardType?.isNumberType != true {\n      let cleanIMELayout = UserDefaults.standard.string(forKey: \"cleanIME.keyboardLayout\")\n      if cleanIMELayout == \"chineseNineGrid\" {\n        keyboardContext.setKeyboardType(.chineseNineGrid)\n      } else if !keyboardContext.keyboardType.isChinesePrimaryKeyboard {\n        keyboardContext.setKeyboardType(.chinese(.lowercased))\n      }\n    }\n    CleanIMEAudioEngine.install()\n    CleanIMEHapticEngine.install()"
   }
 ]
